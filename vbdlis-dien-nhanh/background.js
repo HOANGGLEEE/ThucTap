@@ -7,9 +7,26 @@ importScripts('page-setter.js'); // định nghĩa vbdlisPageSetter, vbdlisFireS
 
 // Dữ liệu TB chỉ nạp bằng file CSV trong bảng điền (Dữ liệu → Mở file CSV…) – tiện ích không tự đọc thư mục data nữa (1.21.20)
 
+// (01/12) bảng điền = 3 phần việc Xã Bắc Lũng (bl-buoc1/2/4.js – đăng ký vào window.__vbdlisBL) nạp TRƯỚC panel.js, cùng “thế giới” content
+// script. Thiếu / lỗi một tệp Bắc Lũng thì vẫn mở được bảng (Việt Yên không phụ thuộc) – bảng báo “thiếu phần Bắc Lũng …” khi 🤖 Bắc Lũng cần tới
+const BL_FILES = ['bl-buoc1.js', 'bl-buoc2.js', 'bl-buoc4.js'];
+async function injectPanel(tabId) {
+  try {
+    await chrome.scripting.executeScript({ target: { tabId }, files: BL_FILES });
+  } catch (e) {
+    for (const f of BL_FILES)
+      try {
+        await chrome.scripting.executeScript({ target: { tabId }, files: [f] });
+      } catch (e2) {
+        console.warn('Không nạp được', f, e2);
+      }
+  }
+  await chrome.scripting.executeScript({ target: { tabId }, files: ['panel.js'] });
+}
+
 chrome.action.onClicked.addListener(async (tab) => {
   try {
-    await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['panel.js'] });
+    await injectPanel(tab.id);
   } catch (e) {
     console.warn('Không mở được bảng điền trên trang này:', e);
   }
@@ -47,7 +64,7 @@ async function reopenPanel(tabId) {
     // bảng đang có trên trang → không đụng (chạy lại panel.js sẽ ẩn / hiện bảng)
     const [r] = await chrome.scripting.executeScript({ target: { tabId }, func: () => !!document.getElementById('vbdlis-dien-nhanh-host') });
     if (r && r.result) return;
-    await chrome.scripting.executeScript({ target: { tabId }, files: ['panel.js'] });
+    await injectPanel(tabId);
   } catch (e) {
     console.warn('Không mở lại được bảng điền:', e);
   } finally {
@@ -204,6 +221,21 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || typeof msg.type !== 'string' || !msg.type.startsWith('vbdlis-')) return;
   (async () => {
     try {
+      if (msg.type === 'vbdlis-bl-inject') {
+        // (01/12) bảng điền thấy thiếu phần Bắc Lũng (bl-buoc*.js) → nạp lại vào tab đó (cùng thế giới content script)
+        const tabId = sender.tab ? sender.tab.id : null;
+        let n = 0;
+        if (tabId != null)
+          for (const f of BL_FILES)
+            try {
+              await chrome.scripting.executeScript({ target: { tabId, frameIds: [sender.frameId || 0] }, files: [f] });
+              n++;
+            } catch (e) {
+              console.warn('Không nạp được', f, e);
+            }
+        sendResponse({ ok: n === BL_FILES.length, n });
+        return;
+      }
       if (msg.type === 'vbdlis-shown') {
         // bảng điền của tab này vừa hiện / ẩn (×) – nhớ theo TỪNG tab: tab ẩn bảng thì sau khi trang tải lại không tự mở lại bảng ở tab đó
         const tabId = sender.tab ? sender.tab.id : null;

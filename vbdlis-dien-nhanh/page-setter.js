@@ -2,6 +2,7 @@
 // (ô có lịch chọn ngày, ô số định dạng "56.5 m²", ô có mặt nạ nhập…).
 // Hàm này được background chạy TRONG trang (world MAIN) để dùng được jQuery/plugin của trang.
 // Các ô cần điền đã được bộ điền đánh dấu bằng thuộc tính data-vbdlis-id.
+// (01/12 – Bắc Lũng) mục có clear: true (lệnh blClearField) → XÓA TRẮNG ô bằng đúng thư viện của trang thay vì điền.
 // eslint-disable-next-line no-unused-vars
 var vbdlisPageSetter = async function (items) {
   const $ = window.jQuery;
@@ -14,6 +15,42 @@ var vbdlisPageSetter = async function (items) {
       continue;
     }
     const el = found[0];
+    if (it.clear) {
+      // (01/12 – Bắc Lũng) xóa trắng (vd. “Diện tích PL” trang tự chép từ Diện tích): thư viện của ô; không nhận ra / lỗi → xóa kiểu thường
+      const how = [];
+      try {
+        const an = window.AutoNumeric && window.AutoNumeric.getAutoNumericElement && window.AutoNumeric.getAutoNumericElement(el);
+        const kn = $ && $(el).data('kendoNumericTextBox');
+        if (an) {
+          an.clear(true); // true: trống hẳn, kể cả khi ô được đặt hiện “0” / đơn vị lúc trống
+          how.push('AutoNumeric');
+        } else if (kn) {
+          kn.value(null);
+          kn.trigger('change');
+          how.push('kendoNumericTextBox');
+        } else if (el.inputmask && typeof el.inputmask.setValue === 'function') {
+          el.inputmask.setValue('');
+          how.push('inputmask');
+        }
+      } catch (e) {
+        how.length = 0;
+      }
+      try {
+        if (!how.length) {
+          if ($) $(el).val('');
+          else Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, '');
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+          how.push($ ? 'jQuery' : 'native');
+        }
+        if ($) $(el).trigger('change');
+        else el.dispatchEvent(new Event('change', { bubbles: true }));
+      } catch (e) {
+        how.push('lỗi ' + (e && e.message));
+      }
+      await sleep(120);
+      out.push({ id: it.id, method: how.join('+') });
+      continue;
+    }
     const v = String(it.value).trim();
     const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(v);
     const date = m ? new Date(+m[3], +m[2] - 1, +m[1]) : null;

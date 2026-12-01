@@ -5,8 +5,10 @@
 // THỬA ĐẤT khi bật “Tự động hết” – qua 2 lệnh markSave → clickMark; và các nút bảng điền gửi qua lệnh clickBtn
 // (Lưu hồ sơ, Lưu thông tin đăng ký, Hoàn tất, Đóng – chỉ khi bật “Tự động hết”). Bộ điền không bao giờ bấm Kết ISO / Chuyển tiếp /
 // Thực thi / Trả hồ sơ: Chuyển tiếp + Thực thi (chuyển hồ sơ cho đúng tài khoản) do bảng điền tự bấm, có kiểm tra riêng.
+// (01/12 – Bắc Lũng) lệnh blClickNear / blRowBtn / blCheckRow / blSelect2Pick / blClearField: bấm nút nhỏ cạnh nhãn, nút / ô tích của một dòng
+// bảng, chọn ô select2 có ô tìm, xóa trắng một ô – không bao giờ bấm nút xóa / hủy / Kết ISO / Chuyển tiếp / Thực thi / Trả hồ sơ.
 (() => {
-  const VERSION = 40;
+  const VERSION = 42;
   // cửa sổ chủ sử dụng (cùng mẫu với bảng điền)
   const CHU_WIN = /^((thong tin|them|moi|cap nhat|sua|chi tiet) )*(ca nhan|chu su dung|nguoi su dung|chu so huu)\b/;
   const THUA_WIN = /^((them|moi|thong tin|chi tiet|cap nhat|sua) )*thua dat\b/;
@@ -1172,7 +1174,8 @@
       case 'closeTop': {
         // đóng cửa sổ trên cùng KHÔNG lưu (vd. cửa sổ thửa khi trang báo thửa đã tồn tại – bạn yêu cầu 23/11): tên cửa sổ phải khớp msg.win;
         // nút Hủy bỏ / Hủy / Đóng / Thoát (đúng MỘT nút), không có thì nút × (.close, data-dismiss) của cửa sổ đó
-        const tm = topModal();
+        // (01/12) any: kể cả cửa sổ chỉ có nút (Lưu kho hồ sơ quét, Hồ sơ quét… – không có ô nhập, topModal không đếm)
+        const tm = msg.any ? tplTop() || topModal() : topModal();
         if (!tm) return { ...base, ok: false, why: 'không có cửa sổ nào đang mở' };
         if (msg.win && !new RegExp(msg.win).test(titleKey(modalTitle(tm)))) return { ...base, ok: false, why: `cửa sổ trên cùng là ${scopeName(tm)}` };
         let bs = buttonsByText(['Hủy bỏ', 'Hủy', 'Đóng', 'Thoát'], tm, []).filter((x) => !realLink(x));
@@ -1323,6 +1326,17 @@
         ring(b, msg.color || '#f59e0b', 10000);
         return { ...base, ok: true };
       }
+      // (01/12 – Bắc Lũng) thao tác trang mới – các hàm bl… ở cuối phần điền
+      case 'blClickNear':
+        return { ...base, ...(await blSafe(blClickNear, msg)) };
+      case 'blClearField':
+        return { ...base, ...(await blSafe(blClearField, msg)) };
+      case 'blSelect2Pick':
+        return { ...base, ...(await blSafe(blSelect2Pick, msg)) };
+      case 'blCheckRow':
+        return { ...base, ...(await blSafe(blCheckRow, msg)) };
+      case 'blRowBtn':
+        return { ...base, ...(await blSafe(blRowBtn, msg)) };
       default:
         return null;
     }
@@ -1663,6 +1677,8 @@
   }
 
   async function fill(sectionKey, values) {
+    // (01/12 – Bắc Lũng) lệnh điền riêng của blClearField: chỉ chuyển ô đã đánh dấu sang bước 2 (xóa bằng thư viện của trang)
+    if (sectionKey && typeof sectionKey === 'object' && sectionKey.blClear) return blClearPrep(String(sectionKey.blClear));
     const isTpl = !!(sectionKey && typeof sectionKey === 'object' && sectionKey.tpl);
     let sec = isTpl ? tplSection(sectionKey, null) : SECTIONS[sectionKey];
     const base = { frame: location.href };
@@ -1910,6 +1926,7 @@
 
   // Sau bước 2: đọc lại các ô, ô nào vẫn sai thì báo rõ
   async function verify(token, methods) {
+    if (BL_CLEAR.has(token)) return blClearDone(token, methods); // (01/12 – Bắc Lũng) bước 2 của blClearField
     const last = lastFill;
     if (!last || last.token !== token) return null;
     await sleep(400);
@@ -1972,6 +1989,610 @@
       document.dispatchEvent(new CustomEvent('vbdlis-fill-end'));
     } catch (e) {}
     window.__vbdlisActive = 0;
+  }
+
+  // ---------- (01/12 – Bắc Lũng) thao tác trang mới: blClickNear, blClearField, blSelect2Pick, blCheckRow, blRowBtn ----------
+  // Chỉ đọc / bấm trong cửa sổ TRÊN CÙNG có tên khớp msg.win (mẫu tên đã bỏ dấu – như clickBtn); không có win (scope 'page') → màn hình chính,
+  // khi không có cửa sổ / hộp hỏi nào đang mở. Kết quả { ok, why } như clickBtn: none = khung này không có cửa sổ / nhãn / dòng đó.
+  const BL_BTN = 'button, a, [role="button"], input[type="button"], input[type="submit"], .btn';
+  const BL_ICON = 'i[class], span[class], em[class]';
+  // chữ đứng giữa nhãn neo và nút → nút đó thuộc trường khác
+  const BL_SEP = 'label, legend, th, .control-label, h1, h2, h3, h4, h5, h6, b, strong';
+  // khối của một trường: tìm nút trong khối này rồi thôi (không leo sang trường bên cạnh)
+  const BL_BLOCK = '.form-group, .row, tr, li, fieldset';
+  const blTexts = (v) =>
+    [].concat(v ?? [])
+      .map((s) => String(s).trim())
+      .filter(Boolean);
+  const blTip = (el) =>
+    String(el.getAttribute('title') || el.getAttribute('aria-label') || el.getAttribute('data-original-title') || '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  const blOff = (el) => !!el.disabled || el.classList.contains('disabled') || el.getAttribute('aria-disabled') === 'true';
+  // nút không bao giờ bấm qua các lệnh bl…: như NEVER_BTN, thêm mọi nút xóa / hủy
+  const blNever = (s) => {
+    const k = normBtn(s);
+    return !!k && (NEVER_BTN.test(k) || /^(xoa|huy)\b/.test(k));
+  };
+  // bấm như người dùng; link có href (kể cả href rỗng / “javascripts:;” của trang) không cho trang chuyển, link javascript: để trang tự chạy
+  const blPress = (el) => {
+    if (!/^javascript:/i.test((el.getAttribute('href') || '').trim())) noNav(el);
+    el.click();
+  };
+  // sự kiện chuột như người dùng (nút trái, giữa phần tử)
+  const blMouse = (el, type) => {
+    const r = el.getBoundingClientRect();
+    el.dispatchEvent(
+      new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, buttons: type === 'mousedown' ? 1 : 0, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 })
+    );
+  };
+  // lỗi bất ngờ của một lệnh bl… → trả lý do (bảng điền dừng TB, không treo lệnh)
+  async function blSafe(fn, msg) {
+    try {
+      return await fn(msg);
+    } catch (e) {
+      return { ok: false, why: `lỗi bộ điền: ${String((e && e.message) || e).slice(0, 120)}` };
+    }
+  }
+  // phạm vi: { sc } (như getScope) hoặc { why, none }
+  function blScope(msg) {
+    const tt = tplTop();
+    if (msg.win || msg.scope === 'modal') {
+      if (!tt) return { none: true, why: 'không có cửa sổ nào đang mở' };
+      if (msg.win) {
+        let re;
+        try {
+          re = new RegExp(msg.win);
+        } catch (e) {
+          return { why: `mẫu tên cửa sổ sai (${msg.win})` };
+        }
+        if (!re.test(titleKey(modalTitle(tt)))) return { why: `cửa sổ trên cùng là ${scopeName(tt)}` };
+      }
+      return { sc: { root: tt, exclude: [], name: scopeName(tt), title: modalTitle(tt) } };
+    }
+    if (tt) return { why: `đang mở ${scopeName(tt)}` };
+    return { sc: getScope('page') };
+  }
+  // các ô có chữ mờ gợi ý (placeholder / aria-label / title) đúng chữ – như findByPlaceholder, lấy hết
+  function blHints(sc, text, kind) {
+    const out = [];
+    for (let c = findByPlaceholder(sc, text, kind, 0); c; c = findByPlaceholder(sc, text, kind, out.length)) out.push(c);
+    return out;
+  }
+  // ô theo nhãn (nhãn đúng chữ → ô đi kèm; không có nhãn → chữ mờ gợi ý) – phải đúng MỘT ô (nth: ô thứ mấy khi nhãn trùng)
+  function blField(sc, texts, kind, nth) {
+    let labs = [];
+    for (const t of texts) {
+      labs = findLabels(sc, t);
+      if (labs.length) break;
+    }
+    let cs = [...new Set(labs.map((l) => findControl(l, kind, sc)).filter(Boolean))];
+    if (!cs.length)
+      for (const t of texts) {
+        cs = blHints(sc, t, kind);
+        if (cs.length) break;
+      }
+    if (nth != null && nth !== '') cs = cs[+nth] ? [cs[+nth]] : [];
+    if (cs.length === 1) return { c: cs[0] };
+    if (cs.length) return { why: `thấy ${cs.length} ô “${texts[0]}” trong ${sc.name}` };
+    return labs.length ? { why: `thấy nhãn “${texts[0]}” nhưng không thấy ô đúng loại` } : { none: true, why: `không thấy ô “${texts[0]}” trong ${sc.name}` };
+  }
+
+  // ---- blClickNear: nút / link nhỏ cạnh nhãn hoặc ô (vd. “+” cạnh “Tên tài liệu muốn thêm”, “…” cạnh “Số thứ tự hồ sơ…”, “+” cạnh “Chủ hộ”) ----
+  // phần tử neo: nhãn đúng chữ; không có → ô có chữ mờ gợi ý đúng chữ; không có → phần tử bọc dòng chữ đó (nhãn chung khối với nút)
+  function blAnchors(sc, texts) {
+    for (const t of texts) {
+      const labs = findLabels(sc, t);
+      if (labs.length) return labs;
+    }
+    for (const t of texts) {
+      const hs = blHints(sc, t, 'any');
+      if (hs.length) return hs;
+    }
+    const out = new Set();
+    for (const t of texts) {
+      const n = norm(t);
+      const w = document.createTreeWalker(sc.root, NodeFilter.SHOW_TEXT);
+      for (let x = w.nextNode(); x; x = w.nextNode()) {
+        const p = x.parentElement;
+        if (!p || x.nodeValue.length > 80 || norm(x.nodeValue) !== n) continue;
+        if (p.closest('#' + PANEL_HOST) || p.closest('option, select, script, style') || p.closest(BL_BTN)) continue;
+        if (sc.exclude.some((r) => r.contains(p)) || !isVisible(p)) continue;
+        out.add(p);
+      }
+      if (out.size) break;
+    }
+    return [...out];
+  }
+  // nút khớp: ký hiệu (sym: '+', '…') hoặc lớp biểu tượng (icon: 'fa-plus'); title: chú thích (đúng chữ hoặc bắt đầu bằng chữ đó, vd. “Thêm”
+  // – “Thêm chủ hộ”) phải khớp khi nút có chú thích. Chỉ có title → theo chú thích. Không có dấu hiệu nào → null
+  function blNearMatch(msg) {
+    const syms = blTexts(msg.sym).map((s) => s.replace(/[\s\ufe0f]/g, ''));
+    const icons = blTexts(msg.icon).map((s) => s.replace(/^\./, ''));
+    const tip = normBtn(msg.title || '');
+    if (!syms.length && !icons.length && !tip) return null;
+    const tipOk = (t) => t === tip || t.startsWith(tip + ' ');
+    return (el) => {
+      const text = String(el.value || el.textContent || '').replace(/\s+/g, ' ').trim();
+      const t = normBtn(blTip(el));
+      if (blNever(text) || blNever(blTip(el))) return false;
+      if (!syms.length && !icons.length) return !!t && tipOk(t);
+      const ic = icons.length > 0 && [el, ...el.querySelectorAll('[class]')].some((x) => icons.some((k) => x.classList.contains(k)));
+      return (syms.includes(text.replace(/[\s\ufe0f]/g, '')) || ic) && (!tip || !t || tipOk(t));
+    };
+  }
+  // nút khớp trong khối box (không lấy khung bọc ngoài); biểu tượng đứng riêng (không nằm trong nút) phải trông như bấm được
+  function blNearCands(box, sc, match, anchor) {
+    const ok = (el) =>
+      el !== anchor &&
+      !el.contains(anchor) &&
+      isVisible(el) &&
+      !blOff(el) &&
+      sc.root.contains(el) &&
+      !el.closest('#' + PANEL_HOST) &&
+      !sc.exclude.some((r) => r.contains(el)) &&
+      !el.closest('.select2-container, .jstree, [role="tree"]');
+    const bs = [...box.querySelectorAll(BL_BTN)].filter((el) => ok(el) && match(el));
+    const ics = [...box.querySelectorAll(BL_ICON)].filter(
+      (el) => !el.closest(BL_BTN) && ok(el) && match(el) && (el.hasAttribute('onclick') || el.hasAttribute('title') || getComputedStyle(el).cursor === 'pointer')
+    );
+    const all = [...bs, ...ics];
+    return all.filter((el) => !all.some((o) => o !== el && el.contains(o)));
+  }
+  // giữa phần tử neo a và nút b có nhãn / chữ đậm của trường khác không
+  function blSepBetween(box, a, b) {
+    const [x, y] = a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? [a, b] : [b, a];
+    for (const s of box.querySelectorAll(BL_SEP)) {
+      if (s.contains(a) || a.contains(s) || s.contains(b) || b.contains(s) || s.closest(BL_BTN) || !isVisible(s) || !textKey(s.textContent)) continue;
+      if (x.compareDocumentPosition(s) & Node.DOCUMENT_POSITION_FOLLOWING && s.compareDocumentPosition(y) & Node.DOCUMENT_POSITION_FOLLOWING) return true;
+    }
+    return false;
+  }
+  // leo từ phần tử neo lên (tối đa 4 lớp, dừng ở khối của trường / bảng / form / cửa sổ): khối GẦN NHẤT có nút khớp quyết định.
+  // Nút cách phần tử neo bởi nhãn khác → của trường khác (không lấy); có nút đứng SAU phần tử neo thì chỉ xét các nút đó
+  function blNear(anchor, sc, match) {
+    let box = anchor;
+    for (let d = 0; d <= 4 && box; d++) {
+      if (d >= 2 && (box === sc.root || box === document.body || box.matches(HARD_STOP))) break;
+      const cs = blNearCands(box, sc, match, anchor);
+      if (cs.length) {
+        const mine = cs.filter((b) => !blSepBetween(box, anchor, b));
+        const after = mine.filter((b) => anchor.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+        return { list: after.length ? after : mine, all: cs.length };
+      }
+      if (box === sc.root || box === document.body || (d >= 1 && box.matches(BL_BLOCK))) break;
+      box = box.parentElement;
+    }
+    return { list: [], all: 0 };
+  }
+  // { scope, win, label, sym, icon, title } → bấm ĐÚNG MỘT nút; 0 hoặc ≥ 2 nút → không bấm. Trả { ok, n, btn, why }
+  async function blClickNear(msg) {
+    const s = blScope(msg);
+    if (!s.sc) return { ok: false, none: !!s.none, why: s.why };
+    const texts = blTexts(msg.label);
+    const match = blNearMatch(msg);
+    if (!texts.length || !match) return { ok: false, why: 'lệnh thiếu nhãn hoặc dấu hiệu của nút (ký hiệu / biểu tượng / chú thích)' };
+    const anchors = blAnchors(s.sc, texts);
+    if (!anchors.length) return { ok: false, none: true, n: 0, why: `không thấy nhãn / ô “${texts[0]}” trong ${s.sc.name}` };
+    const hit = new Set();
+    let far = 0;
+    for (const a of anchors) {
+      const r = blNear(a, s.sc, match);
+      r.list.forEach((b) => hit.add(b));
+      far += r.all - r.list.length;
+    }
+    const list = [...hit];
+    if (list.length !== 1)
+      return {
+        ok: false,
+        n: list.length,
+        why: list.length
+          ? `thấy ${list.length} nút cạnh “${texts[0]}” – không biết bấm nút nào`
+          : far
+            ? `nút gần “${texts[0]}” nhất thuộc ô khác – không bấm`
+            : `không thấy nút cạnh “${texts[0]}”`,
+      };
+    const b = list[0];
+    const said = String(b.value || b.textContent || '').replace(/\s+/g, ' ').trim() || blTip(b) || '(biểu tượng)';
+    blPress(b);
+    return { ok: true, n: 1, btn: said.slice(0, 40) };
+  }
+
+  // ---- blClearField: xóa trắng một ô (vd. “Diện tích PL” trang tự chép từ Diện tích) ----
+  // ô đã trống: không còn chữ / số (ô số của trang có thể chỉ còn đơn vị “m²” hoặc dấu mặt nạ “__”)
+  const blBlank = (c) =>
+    !String(c.value ?? '')
+      .replace(/m²|m2/gi, '')
+      .replace(/[\s_.,:/-]/g, '');
+  // xóa như người xóa hết chữ rồi rời ô – ô có thư viện định dạng (vd. AutoNumeric) rời ô là tự hiện lại số cũ → đọc lại sẽ thấy
+  function blWipe(c) {
+    try {
+      c.focus({ preventScroll: true });
+    } catch (e) {}
+    nativeSet(c, '');
+    try {
+      c.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' }));
+    } catch (e) {
+      fire(c, 'input');
+    }
+    fire(c, 'change');
+    c.blur();
+    c.dispatchEvent(new MouseEvent('mouseleave'));
+  }
+  // chọn hết chữ rồi bấm phím Delete / Backspace (thư viện định dạng của trang tự xử lý phím)
+  async function blKeyWipe(c) {
+    try {
+      c.focus({ preventScroll: true });
+    } catch (e) {}
+    for (const [key, code] of [['Delete', 46], ['Backspace', 8]]) {
+      if (blBlank(c)) break;
+      try {
+        c.setSelectionRange(0, String(c.value || '').length);
+      } catch (e) {}
+      for (const t of ['keydown', 'keyup']) c.dispatchEvent(new KeyboardEvent(t, { key, code: key, keyCode: code, which: code, bubbles: true, cancelable: true }));
+      await sleep(80);
+    }
+    c.blur();
+  }
+  // xóa bằng thư viện của trang (bước 2 như lệnh điền – page-setter, world MAIN): bộ điền gửi lệnh điền riêng { blClear: id } cho ô đã
+  // đánh dấu → background chạy vbdlisPageSetter (it.clear) rồi verify trả cách trang đã xóa
+  const BL_CLEAR = new Map(); // token lệnh điền riêng → id ô đang xóa
+  async function blClearViaPage(c) {
+    const id = `${TOKEN}-${++seq}`;
+    c.setAttribute('data-vbdlis-id', id);
+    try {
+      const r = await chrome.runtime.sendMessage({ type: 'vbdlis-fill', section: { blClear: id }, values: {}, speed: SPEEDK });
+      const f = r && r.ok ? (r.frames || []).find((x) => x && x.blClear === id) : null;
+      if (!f) return { ok: false, why: (r && r.error) || 'trang chưa chạy bước xóa' };
+      return { ok: !!f.method && !/^lỗi/.test(f.method), method: f.method || '' };
+    } catch (e) {
+      return { ok: false, why: String((e && e.message) || e) };
+    } finally {
+      c.removeAttribute('data-vbdlis-id');
+      for (const [k, v] of BL_CLEAR) if (v === id) BL_CLEAR.delete(k);
+    }
+  }
+  // lệnh điền { blClear: id } (bước 1): chỉ khung có ô mang dấu đó trả việc cho bước 2
+  function blClearPrep(id) {
+    if (document.querySelectorAll(`[data-vbdlis-id="${CSS.escape(id)}"]`).length !== 1) return null;
+    const token = `${TOKEN}:x${++fillSeq}`;
+    BL_CLEAR.set(token, id);
+    return { frame: location.href, token, results: [], retry: [{ id, value: '', clear: true, soft: false, numeric: false, idx: -1, date: false }] };
+  }
+  // sau bước 2: trả cách trang đã xóa (lệnh blClearField tự đọc lại ô)
+  async function blClearDone(token, methods) {
+    const id = BL_CLEAR.get(token);
+    BL_CLEAR.delete(token);
+    await sleep(150);
+    document.querySelectorAll(`[data-vbdlis-id="${CSS.escape(id)}"]`).forEach((e) => e.removeAttribute('data-vbdlis-id'));
+    const m = (methods || []).find((x) => x && x.id === id);
+    fillEnd();
+    return { frame: location.href, token, blClear: id, method: (m && m.method) || '', results: [] };
+  }
+  // { win, label, nth } → { ok, value (đọc lại), method, why }: ô thường xóa thẳng; ô có mặt nạ / trang hiện lại số → thư viện của trang;
+  // vẫn còn → chọn hết + phím Delete
+  async function blClearField(msg) {
+    const s = blScope(msg);
+    if (!s.sc) return { ok: false, none: !!s.none, why: s.why };
+    const texts = blTexts(msg.label);
+    if (!texts.length) return { ok: false, why: 'lệnh thiếu nhãn ô' };
+    const f = blField(s.sc, texts, 'text', msg.nth);
+    if (!f.c) return { ok: false, none: !!f.none, why: f.why };
+    const c = f.c;
+    if (c.disabled) return { ok: false, value: c.value, why: 'ô đang bị khóa' };
+    if (c.readOnly) return { ok: false, value: c.value, why: 'ô chỉ đọc' };
+    if (blBlank(c)) return { ok: true, same: true, value: c.value };
+    const tried = [];
+    const emptyAfter = async (how, ms) => {
+      tried.push(how);
+      await sleep(ms);
+      return c.isConnected && blBlank(c);
+    };
+    if (!c.matches(MASKED)) {
+      blWipe(c);
+      if (await emptyAfter('xóa thẳng', 300)) return { ok: true, value: c.value, method: 'xóa thẳng' };
+    }
+    const p = await blClearViaPage(c);
+    if (await emptyAfter(p.ok ? `thư viện trang (${p.method})` : `thư viện trang: ${p.why}`, 250)) return { ok: true, value: c.value, method: p.method || 'thư viện trang' };
+    await blKeyWipe(c);
+    if (await emptyAfter('phím Delete', 300)) return { ok: true, value: c.value, method: 'phím Delete' };
+    if (!c.isConnected) return { ok: false, value: '', why: 'cửa sổ đã dựng lại, ô không còn' };
+    return { ok: false, value: c.value, why: `trang không giữ ô trống (đang hiện “${c.value}”; đã thử: ${tried.join(', ')})` };
+  }
+
+  // ---- blSelect2Pick: ô chọn select2 (4.x) có ô tìm – mở như người dùng, gõ ô tìm, chờ kết quả (kể cả tìm qua máy chủ), bấm mục ----
+  // khung select2 của ô chọn gốc (select2 chèn ngay sau ô chọn); null = ô chọn thường
+  function s2Box(sel) {
+    const isBox = (x) => !!x && x.matches('.select2-container') && !x.querySelector('.select2-dropdown');
+    if (isBox(sel.nextElementSibling)) return sel.nextElementSibling;
+    const cs = sel.parentElement ? [...sel.parentElement.children].filter(isBox) : [];
+    return cs.length === 1 && (sel.matches('.select2-hidden-accessible') || sel.hasAttribute('data-select2-id')) ? cs[0] : null;
+  }
+  const s2IsOpen = (box) => box.classList.contains('select2-container--open');
+  // danh sách đang mở của ô: theo aria-owns (4.0) / aria-controls (4.1) của ô; không có thì danh sách select2 DUY NHẤT đang hiện
+  function s2Drop(box) {
+    const s = box.querySelector('.select2-selection');
+    const rid = s && (s.getAttribute('aria-owns') || s.getAttribute('aria-controls'));
+    let ul = rid ? document.getElementById(rid) : null;
+    if (!ul || !isVisible(ul)) {
+      const ds = [...document.querySelectorAll('.select2-dropdown')].filter((d) => isVisible(d) && !d.closest('#' + PANEL_HOST));
+      ul = ds.length === 1 ? ds[0].querySelector('.select2-results__options') : null;
+    }
+    const dd = ul && ul.closest('.select2-dropdown');
+    return dd && isVisible(dd) ? { dd, ul, search: dd.querySelector('.select2-search__field') } : null;
+  }
+  // các mục lá của danh sách: chữ, dòng đang tải (“Đang tìm…”), chọn được không (dòng báo “Không tìm thấy”, mục khóa, nhóm: không)
+  function s2Items(ul) {
+    return [...ul.querySelectorAll('li.select2-results__option')]
+      .filter((li) => !li.querySelector('li.select2-results__option'))
+      .map((li) => {
+        const loading = li.classList.contains('loading-results');
+        const off = li.getAttribute('aria-disabled') === 'true' || li.classList.contains('select2-results__option--disabled');
+        const pick = !loading && !off && !li.classList.contains('select2-results__message') && (li.hasAttribute('aria-selected') || li.classList.contains('select2-results__option--selectable'));
+        return { li, text: String(li.textContent || '').replace(/\s+/g, ' ').trim(), loading, pick };
+      });
+  }
+  // đóng danh sách KHÔNG chọn gì: bỏ mục đang sáng (trang bật “chọn khi đóng” cũng không chọn nhầm) rồi bấm lại ô như người dùng.
+  // Không dùng phím Esc: Esc lan lên cửa sổ Bootstrap sẽ đóng luôn cửa sổ
+  async function s2Close(box) {
+    if (!s2IsOpen(box)) return;
+    const d = s2Drop(box);
+    if (d) d.ul.querySelectorAll('.select2-results__option--highlighted').forEach((x) => x.classList.remove('select2-results__option--highlighted'));
+    const s = box.querySelector('.select2-selection');
+    if (s) blMouse(s, 'mousedown');
+    await sleep(150);
+    if (s2IsOpen(box)) blMouse(document.body, 'mousedown'); // bấm ra ngoài: select2 tự đóng danh sách
+    await sleep(100);
+  }
+  // gõ chữ tìm từng ký tự như người dùng (keydown → chữ → input → keyup)
+  async function s2Type(inp, text) {
+    if (inp.value) {
+      nativeSet(inp, '');
+      inp.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' }));
+      await sleep(80);
+    }
+    let cur = '';
+    for (const ch of text) {
+      cur += ch;
+      inp.dispatchEvent(new KeyboardEvent('keydown', { key: ch, bubbles: true, cancelable: true }));
+      nativeSet(inp, cur);
+      inp.dispatchEvent(new InputEvent('input', { bubbles: true, data: ch, inputType: 'insertText' }));
+      inp.dispatchEvent(new KeyboardEvent('keyup', { key: ch, bubbles: true, cancelable: true }));
+      await sleep(30);
+    }
+  }
+  // { win, label, search, want, avoid, timeoutMs, nth } → { ok, picked, seen (≤ 10 chữ), why }. Khớp want: bỏ khoảng trắng thừa, không phân
+  // biệt hoa / thường, CÓ phân biệt dấu. Không bao giờ chọn mục “+ Thêm …” / mục tạo mới (tag) – tránh tạo dữ liệu rác (vd. tổ dân phố mới)
+  async function blSelect2Pick(msg) {
+    const s = blScope(msg);
+    if (!s.sc) return { ok: false, none: !!s.none, why: s.why };
+    const texts = blTexts(msg.label);
+    if (!texts.length) return { ok: false, why: 'lệnh thiếu nhãn ô' };
+    const f = blField(s.sc, texts, 'select', msg.nth);
+    if (!f.c) return { ok: false, none: !!f.none, why: f.why };
+    const sel = f.c;
+    const q = String(msg.search ?? '').normalize('NFC').trim();
+    const wantList = blTexts(msg.want).length ? blTexts(msg.want) : blTexts(q);
+    if (!wantList.length) return { ok: false, why: 'lệnh thiếu chữ cần chọn' };
+    const wants = wantList.map(normVal);
+    const isWant = (t) => wants.includes(normVal(t));
+    const avoidK = [...blTexts(msg.avoid), '+ thêm'].map(norm).filter(Boolean);
+    // mục tạo mới của select2 (tags): ô chọn gốc có option data-select2-tag, mục danh sách mang id “…-<giá trị>”
+    const tagIds = () => [...sel.querySelectorAll('option[data-select2-tag]')].filter((o) => !o.selected && o.value).map((o) => o.value);
+    const avoided = (text, li) => {
+      const n = norm(text);
+      return /^\+/.test(n) || /^them\b/.test(n) || avoidK.some((a) => n.includes(a)) || (!!li && !!li.id && tagIds().some((v) => li.id.endsWith('-' + v)));
+    };
+    const cur = () => (sel.selectedIndex >= 0 ? sel.options[sel.selectedIndex] || null : null);
+    const curText = () => (cur() ? cur().text.replace(/\s+/g, ' ').trim() : '');
+    const c0 = cur();
+    if (c0 && isWant(c0.text) && !c0.hasAttribute('data-select2-tag')) return { ok: true, same: true, picked: curText(), seen: [] };
+    if (sel.disabled) return { ok: false, why: 'ô đang bị khóa' };
+    if (sel.multiple) return { ok: false, why: 'ô chọn nhiều – lệnh không hỗ trợ' };
+    const box = s2Box(sel);
+    if (!box) {
+      // ô chọn thường (không select2): chọn mục ĐẦU TIÊN đúng chữ, báo input / change như setSelect
+      const opts = [...sel.options].filter((o) => !o.disabled);
+      const seen = opts.map((o) => o.text.replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 10);
+      const o = opts.find((x) => isWant(x.text) && !avoided(x.text) && !x.hasAttribute('data-select2-tag'));
+      if (!o) return { ok: false, seen, why: `danh sách không có mục “${wantList[0]}”` };
+      nativeSet(sel, o.value);
+      o.selected = true;
+      fire(sel, 'input', 'change');
+      sel.dispatchEvent(new Event('chosen:updated', { bubbles: true }));
+      await sleep(150);
+      return isWant(curText()) ? { ok: true, picked: curText(), seen, method: 'ô chọn thường' } : { ok: false, picked: curText(), seen, why: 'trang không giữ lựa chọn' };
+    }
+    if (box.classList.contains('select2-container--disabled')) return { ok: false, why: 'ô đang bị khóa' };
+    const selEl = box.querySelector('.select2-selection');
+    let d = s2IsOpen(box) ? s2Drop(box) : null;
+    if (!d && selEl) {
+      blMouse(selEl, 'mousedown');
+      blMouse(selEl, 'mouseup');
+      for (const t0 = Date.now(); !d && Date.now() - t0 < 3000 * SPEEDK; ) {
+        await sleep(100);
+        d = s2IsOpen(box) ? s2Drop(box) : null;
+      }
+    }
+    if (!d) return { ok: false, why: `không mở được danh sách chọn của ô “${texts[0]}”` };
+    const lim = Number(msg.timeoutMs) > 0 ? Number(msg.timeoutMs) : 8000 * SPEEDK;
+    const sigOf = (its) => its.map((i) => (i.loading ? '…' : '') + i.text).join('\n');
+    const sig0 = sigOf(s2Items(d.ul));
+    let typedAt = 0;
+    if (q && d.search) {
+      await s2Type(d.search, q);
+      typedAt = Date.now();
+    }
+    // chờ danh sách “lắng”: hết dòng đang tải, 0,4 giây không đổi; danh sách y như trước khi gõ thì chờ thêm (máy chủ chưa kịp trả)
+    const t1 = Date.now();
+    let items = [];
+    let last = null;
+    let lastAt = t1;
+    for (;;) {
+      const dn = s2IsOpen(box) ? s2Drop(box) : null;
+      if (!dn) return { ok: false, seen: items.map((i) => i.text).filter(Boolean).slice(0, 10), why: 'danh sách chọn tự đóng khi đang tìm' };
+      items = s2Items(dn.ul);
+      const sg = sigOf(items);
+      if (sg !== last) {
+        last = sg;
+        lastAt = Date.now();
+      }
+      const loading = items.some((i) => i.loading);
+      const fresh = !typedAt || sg !== sig0 || Date.now() - typedAt >= 1500 * SPEEDK;
+      if (items.length && !loading && Date.now() - lastAt >= 400 * SPEEDK && fresh) break;
+      if (Date.now() - t1 > lim) {
+        await s2Close(box);
+        const seen = items.map((i) => i.text).filter(Boolean).slice(0, 10);
+        return { ok: false, seen, why: loading ? `${Math.round(lim / 1000)} giây chưa có kết quả tìm “${q}”` : 'danh sách chọn chưa ổn định' };
+      }
+      await sleep(100);
+    }
+    const seen = items.map((i) => i.text).filter(Boolean).slice(0, 10);
+    const hit = items.find((i) => i.pick && isWant(i.text) && !avoided(i.text, i.li));
+    if (!hit) {
+      const onlyNew = items.some((i) => isWant(i.text) && avoided(i.text, i.li));
+      await s2Close(box);
+      return { ok: false, seen, why: onlyNew ? `“${wantList[0]}” chỉ có dạng mục tạo mới (+ Thêm …) – không chọn` : `danh sách không có mục “${wantList[0]}”` };
+    }
+    // bấm mục như người dùng: rê chuột vào (mục sáng lên), nhấn, nhả (select2 chọn khi nhả chuột); vẫn chưa nhận → click
+    const done = () => isWant(curText());
+    blMouse(hit.li, 'mouseover');
+    blMouse(hit.li, 'mousedown');
+    blMouse(hit.li, 'mouseup');
+    for (const t2 = Date.now(); !done() && Date.now() - t2 < 2000 * SPEEDK; ) await sleep(100);
+    if (!done() && hit.li.isConnected && s2IsOpen(box)) {
+      blMouse(hit.li, 'click');
+      for (const t2 = Date.now(); !done() && Date.now() - t2 < 2000 * SPEEDK; ) await sleep(100);
+    }
+    if (s2IsOpen(box)) await s2Close(box);
+    // đọc lại: ô chọn gốc + chữ select2 đang hiện (bỏ nút × và chữ gợi ý)
+    const got = curText();
+    const r = box.querySelector('.select2-selection__rendered');
+    let shown = '';
+    if (r) {
+      const k = r.cloneNode(true);
+      k.querySelectorAll('.select2-selection__clear, .select2-selection__placeholder').forEach((x) => x.remove());
+      shown = String(k.textContent || '').replace(/\s+/g, ' ').trim();
+    }
+    const showsIt = !shown || normVal(shown).includes(normVal(got)) || normVal(got).includes(normVal(shown));
+    const isNew = !!cur() && cur().hasAttribute('data-select2-tag'); // mục tạo mới (tag) – không bao giờ coi là chọn đúng
+    if (isWant(got) && showsIt && !isNew) return { ok: true, picked: got, shown, seen };
+    let why = `select2 đang hiện “${shown}”`;
+    if (isNew) why = `trang đang chọn mục tạo mới “${got}” – bạn chọn lại đúng mục có sẵn`;
+    else if (!isWant(got)) why = got ? `ô đang là “${got}” sau khi chọn` : 'trang chưa nhận mục vừa chọn';
+    return { ok: false, picked: got, shown, seen, why };
+  }
+
+  // ---- blCheckRow / blRowBtn: dòng bảng theo chữ một ô (đúng chữ, có phân biệt dấu; ưu tiên đúng cả hoa / thường) ----
+  // chữ của ô (ô có ô nhập chữ: giá trị ô đó), bỏ dấu * bắt buộc ở cuối
+  const blCellText = (td) => {
+    const i = td.querySelector('input[type="text"], input:not([type]), textarea');
+    return String((i ? i.value : td.textContent) || '')
+      .normalize('NFC')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/\s*\*$/, '');
+  };
+  // ô của dòng theo cột (tính colspan)
+  const blCells = (tr) => {
+    const out = [];
+    for (const td of tr.children) for (let k = 0; k < Math.max(1, td.colSpan || 1); k++) out.push(td);
+    return out;
+  };
+  function blRows(sc, rowText) {
+    const want = String(rowText ?? '').normalize('NFC').replace(/\s+/g, ' ').trim();
+    const ex = [];
+    const ci = [];
+    if (!want) return ex;
+    for (const t of sc.root.querySelectorAll('table')) {
+      if (!isVisible(t) || t.closest('#' + PANEL_HOST) || sc.exclude.some((r) => r.contains(t))) continue;
+      for (const tr of t.querySelectorAll(':scope > tbody > tr')) {
+        if (!isVisible(tr)) continue;
+        const vs = [...tr.children].map(blCellText);
+        if (vs.includes(want)) ex.push({ t, tr });
+        else if (vs.some((v) => v.toLowerCase() === want.toLowerCase())) ci.push({ t, tr });
+      }
+    }
+    return ex.length ? ex : ci;
+  }
+  // cột theo chữ tiêu đề: đúng chữ, không thì một ô tiêu đề DUY NHẤT chứa chữ đó; tiêu đề nhiều tầng: xét từ tầng dưới
+  function blColIdx(t, header) {
+    const want = textKey(header);
+    if (!want) return -1;
+    let rows = [...t.querySelectorAll(':scope > thead > tr')];
+    if (!rows.length) {
+      const f = t.querySelector('tr');
+      if (f && f.querySelector('th')) rows = [f];
+    }
+    for (const hr of rows.reverse()) {
+      const cells = blCells(hr);
+      const hs = cells.map((c) => textKey(c.textContent));
+      let i = hs.indexOf(want);
+      if (i < 0) {
+        const ks = hs.map((h, k) => (h && h.includes(want) ? k : -1)).filter((k) => k >= 0);
+        if (ks.length && new Set(ks.map((k) => cells[k])).size === 1) i = ks[0];
+      }
+      if (i >= 0) return i;
+    }
+    return -1;
+  }
+  // { win, rowText, colHeader, on } → tích / bỏ tích ô tích ở cột colHeader (không có: ô tích duy nhất của dòng) → { ok, checked, why }
+  async function blCheckRow(msg) {
+    const s = blScope(msg);
+    if (!s.sc) return { ok: false, none: !!s.none, why: s.why };
+    const on = msg.on !== false && msg.on !== 'false';
+    const name = String(msg.rowText ?? '');
+    const find = () => {
+      const rows = blRows(s.sc, name);
+      if (!rows.length) return { none: true, why: `không thấy dòng “${name}” trong ${s.sc.name}` };
+      if (rows.length > 1) return { n: rows.length, why: `thấy ${rows.length} dòng “${name}” – không biết tích dòng nào` };
+      const { t, tr } = rows[0];
+      let cs;
+      if (msg.colHeader) {
+        const ci = blColIdx(t, msg.colHeader);
+        if (ci < 0) return { why: `bảng không có cột “${msg.colHeader}”` };
+        const td = blCells(tr)[ci];
+        cs = td ? [...td.querySelectorAll('input[type="checkbox"]')].filter(usable) : [];
+      } else cs = [...tr.querySelectorAll('input[type="checkbox"]')].filter(usable);
+      if (cs.length > 1) cs = cs.filter((c) => !c.disabled);
+      if (cs.length !== 1)
+        return { why: cs.length ? `dòng “${name}” có ${cs.length} ô tích` : `dòng “${name}” không có ô tích${msg.colHeader ? ` ở cột “${msg.colHeader}”` : ''}` };
+      return { c: cs[0] };
+    };
+    const f = find();
+    if (!f.c) return { ok: false, none: !!f.none, n: f.n, why: f.why };
+    if (f.c.checked === on) return { ok: true, same: true, checked: f.c.checked };
+    if (f.c.disabled) return { ok: false, checked: f.c.checked, why: 'ô tích đang bị khóa' };
+    f.c.click();
+    if (f.c.checked !== on) {
+      f.c.checked = on;
+      fire(f.c, 'change');
+    }
+    await sleep(250);
+    const g = find(); // trang có thể dựng lại bảng sau khi tích → tìm lại rồi đọc
+    const c = g.c || (f.c.isConnected ? f.c : null);
+    if (!c) return { ok: false, why: g.why || 'bảng đã dựng lại – không thấy lại ô tích' };
+    return c.checked === on ? { ok: true, checked: c.checked } : { ok: false, checked: c.checked, why: 'trang không giữ ô tích' };
+  }
+  // { win, rowText, btnText } → bấm nút / link chữ btnText (hoặc chú thích đúng chữ đó) của dòng đó – đúng MỘT nút; nút xóa / hủy không bấm
+  async function blRowBtn(msg) {
+    const s = blScope(msg);
+    if (!s.sc) return { ok: false, none: !!s.none, why: s.why };
+    const want = normBtn(msg.btnText || '');
+    if (!want) return { ok: false, why: 'lệnh thiếu chữ nút' };
+    if (blNever(msg.btnText)) return { ok: false, why: `nút “${msg.btnText}” không được bấm qua lệnh này` };
+    const name = String(msg.rowText ?? '');
+    const rows = blRows(s.sc, name);
+    if (!rows.length) return { ok: false, none: true, why: `không thấy dòng “${name}” trong ${s.sc.name}` };
+    if (rows.length > 1) return { ok: false, n: rows.length, why: `thấy ${rows.length} dòng “${name}” – không biết bấm dòng nào` };
+    const raw = [...rows[0].tr.querySelectorAll(`${BL_BTN}, label[for], label.btn`)].filter(
+      (el) => isVisible(el) && !blOff(el) && !blNever(el.value || el.textContent) && (normBtn(el.value || el.textContent) === want || normBtn(blTip(el)) === want)
+    );
+    const bs = raw.filter((el) => !raw.some((o) => o !== el && el.contains(o)));
+    if (bs.length !== 1)
+      return { ok: false, n: bs.length, why: bs.length ? `dòng “${name}” có ${bs.length} nút “${msg.btnText}”` : `dòng “${name}” không có nút “${msg.btnText}”` };
+    blPress(bs[0]);
+    return { ok: true, n: 1 };
   }
 
   // ---------- Lấy tất cả các trường (tab Trường) ----------

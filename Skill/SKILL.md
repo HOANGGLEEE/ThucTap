@@ -1,6 +1,6 @@
 ---
 name: tao-du-lieu-vbdlis
-description: Tạo / cập nhật file dữ liệu TB (data/du-lieu.json và các file TB_xxxx.json) cho tiện ích Chrome “VBDLIS Điền Nhanh” từ hồ sơ quét TBXN + đơn đăng ký (DDK) trong các thư mục “TB xxxx”, hoặc gộp các file JSON TB lẻ thành du-lieu.json. Dùng bất cứ khi nào người dùng nhờ “làm json TB 1896”, “làm dữ liệu cho tiện ích / cho extension”, “TB 1897 cho tôi”, “xuất JSON cho tiện ích VBDLIS”, “tạo / cập nhật du-lieu.json”, “gộp TB vào data”, “tiện ích không load dữ liệu / Failed to fetch thư mục data”, kể cả khi chỉ gửi thư mục scan TBXN+DDK mà không nói rõ là JSON. Cũng dùng khi nhờ “kiểm tra du-lieu.json / phiếu kiểm tra dữ liệu TB” trước khi nạp vào tiện ích.
+description: Tạo / cập nhật file dữ liệu TB (data/du-lieu.json và các file TB_xxxx.json) cho tiện ích Chrome “VBDLIS Điền Nhanh” từ hồ sơ quét TBXN + đơn đăng ký (DDK) trong các thư mục “TB xxxx”, hoặc gộp các file JSON TB lẻ thành du-lieu.json. Dùng bất cứ khi nào người dùng nhờ “làm json TB 1896”, “làm dữ liệu cho tiện ích / cho extension”, “TB 1897 cho tôi”, “xuất JSON cho tiện ích VBDLIS”, “tạo / cập nhật du-lieu.json”, “gộp TB vào data”, “tiện ích không load dữ liệu / Failed to fetch thư mục data”, kể cả khi chỉ gửi thư mục scan TBXN+DDK mà không nói rõ là JSON. Cũng dùng khi nhờ “kiểm tra du-lieu.json / phiếu kiểm tra dữ liệu TB” trước khi nạp vào tiện ích. Xã Bắc Lũng (mã xã 07498) từ 02/12 làm như Việt Yên: thư mục “TB xxxx” có file KH 2959.07498.….TBXN.pdf / .DDK.pdf → cùng quy trình, script tự nhận mã xã. Cách cũ (chỉ khi người dùng gửi Excel “BIEU 01” / Excel xã Bắc Lũng (cột Số TB, Họ tên, CCCD, Số tờ, Số thửa…) hoặc nhờ “làm dữ liệu / CSV Bắc Lũng”, “đổi Excel Bắc Lũng cho tiện ích”) → scripts/bac_lung_csv.py ra du-lieu.csv.
 ---
 
 # Tạo dữ liệu TB cho tiện ích VBDLIS Điền Nhanh
@@ -10,6 +10,11 @@ Người dùng là cán bộ nhập hồ sơ đăng ký đất đai (phường V
 (bản 1.21.20, 25/11: “bỏ nạp json đi” – tiện ích không nạp JSON, không tự đọc thư mục data nữa). Skill vẫn làm việc bằng
 JSON (`TB_<số>.json` → gộp `du-lieu.json`) – đó là file làm việc của Claude; thứ đưa người dùng nạp là **`du-lieu.csv`**
 gop_du_lieu.py ghi kèm. Nhiệm vụ của skill: làm ra dữ liệu **đúng**, **gộp vào du-lieu.json** và ghi **du-lieu.csv**.
+
+**Xã Bắc Lũng (người dùng chốt 02/12: “giờ làm giống Việt Yên rồi”)**: hồ sơ Bắc Lũng là thư mục `TB <số>` có cặp
+`KH 2959.07498.<tờ>.<thửa>-….TBXN.pdf` / `.DDK.pdf` → làm **đúng quy trình Việt Yên dưới đây** (khung → đọc TBXN + DDK
++ thẻ → gộp → phiếu → giao du-lieu.csv). Script tự nhận mã xã 07498 – xem mục **Xã Bắc Lũng** ở cuối. Excel “BIEU 01”
+(cách cũ 01/12) chỉ dùng khi người dùng gửi Excel đó.
 
 **Người dùng nạp bằng file CSV mở bằng Excel (chốt 25/11: “nạp exel thay json … để dễ tiền kiểm soát”, rồi “csv cơ”,
 “không dùng xlsx”)**: gop_du_lieu.py ghi kèm **`du-lieu.csv`** (cùng dữ liệu; UTF-16 + dấu Tab – Excel mở thẳng, đúng
@@ -232,3 +237,72 @@ còn thiếu gì (diện tích, mục đích, số giấy tờ…) để ngườ
   diện tích, mục đích…) và cho biết ai đứng tên; **họ tên, số giấy tờ, năm sinh của chủ theo thẻ CCCD** (Quy tắc tên,
   bước 3); đơn để đối chiếu.
 - Nếu người dùng có bảng quy đổi tờ mã 2 cấp ↔ 3 cấp (Excel), dùng nó để đối chiếu tờ trên đơn với TBXN.
+
+## Xã Bắc Lũng (mã xã 07498)
+
+### Từ 02/12: làm như Việt Yên (scan TBXN + DDK)
+
+Người dùng chốt 02/12 “giờ làm giống Việt Yên rồi”: hồ sơ Bắc Lũng gửi dạng thư mục `TB <số>` (tên file mẫu 25.10 với mã
+xã **07498**: `KH 2959.07498.<tờ>.<thửa>-….TBXN.pdf` / `.DDK.pdf`) → làm **y hệt các bước Việt Yên** ở trên (khung_tb.py →
+đọc TBXN + đơn + thẻ CCCD, mọi quy ước tên theo thẻ, chủ = người có thẻ, luật CMND… → gop_du_lieu.py → phiếu → giao
+`du-lieu.csv` + phiếu ở `Downloads\data\Bắc Lũng - <tên đợt> (<dd.mm>)\`). Khác Việt Yên – script **tự làm** khi thấy mã
+07498 (trong tên file / Số biên nhận) hoặc Phường/Xã ghi Bắc Lũng, không sửa tay:
+- Số biên nhận `KH 2959.07498.<tờ>.<thửa>-…` (đúng mẫu tiện ích 1.22.8 tự gõ ở bước 1); kiem_tra.py kiểm theo mẫu này.
+- Phường/Xã “Xã Bắc Lũng (xã Yên Sơn - huyện Lục Nam cũ)”, Quy trình `XA_KH2959`, Giấy tờ “Đơn đăng ký+GT”.
+- Thửa mặc định: Thời hạn “50 năm kể từ ngày cấp Giấy chứng nhận”, Nguồn gốc “Nhà nước giao đất không thu tiền sử dụng
+  đất” (tiện ích Bắc Lũng luôn chọn đúng 2 giá trị này – K.bl.C trong panel.js; TBXN ghi khác → ghi chú, không đổi).
+- **Không** áp luật đất ở ODT của phường (Bắc Lũng là xã: ONT giữ ONT).
+- Thư mục lẫn file 07777 và 07498 → khung_tb.py báo lỗi, không dựng khung. Một đợt Bắc Lũng giao CSV riêng (không gộp với
+  Việt Yên) – nạp khi ô “Xã/Phường” là Xã Bắc Lũng.
+- Brief cho agent đọc hồ sơ như Việt Yên; nhắc thêm: địa chỉ theo mục 1c TBXN (thôn …, xã Bắc Lũng) – tiện ích nhận dữ
+  liệu Bắc Lũng nhờ cột Phường/Xã + Số biên nhận 07498.
+
+### Cách cũ (01/12): Excel “BIEU 01” → du-lieu.csv – chỉ khi người dùng gửi Excel
+
+Tiện ích có thêm quy trình **Xã Bắc Lũng** bên cạnh Phường Việt Yên (ô “Xã/Phường” đầu bảng điền, mỗi đơn vị một bộ dữ
+liệu). Dữ liệu Bắc Lũng **không** làm từ scan TBXN + DDK như các mục trên: người dùng gửi **Excel “BIEU 01”** của xã (một
+dòng một thửa; cột Mã xã | Tình trạng | Stt | Số TB | Ngày | Tháng | Họ tên | CCCD | Địa chỉ thường trú | Số tờ | Số thửa |
+Thôn | Địa chỉ thửa đất | Diện tích | Loại đất | Nguồn gốc sử dụng | Tên file pdf | Check trùng tên file) → chạy:
+
+```
+python -I scripts/bac_lung_csv.py --excel "<file.xlsx>" [--sheet "<tên sheet>"] [--out "<thư mục ra>"] [--buoc4]
+```
+
+- Chạy **có `-I`** (khác các script Việt Yên ở trên – script này chỉ cần openpyxl ở site-packages hệ thống; Excel từ
+  Downloads là dữ liệu ngoài), dùng đường dẫn đầy đủ của script. Không có `--sheet`: script tự lấy sheet **duy nhất** có
+  tiêu đề BIEU 01; nhiều sheet → nó báo tên các sheet, hỏi người dùng sheet nào rồi chạy lại với `--sheet`.
+- Mặc định ghi `Downloads\data\Bắc Lũng - <tên sheet> (<dd.mm>)\` gồm `du-lieu.csv` + `phieu-kiem-tra.txt` (du-lieu.csv cũ
+  khác bản mới → giữ `du-lieu.csv.bak`). Không làm JSON; **không chạy gop_du_lieu.py / kiem_tra.py** trên thư mục này
+  (luật Việt Yên: tự dựng Số biên nhận KH 2959…, viết hoa tên… – sai cho Bắc Lũng).
+- `--buoc4` (mặc định tắt; bật khi người dùng nói hồ sơ các TB **đã có trên VBDLIS / đang ở bước 4**): CSV thêm cột “Tiến độ”
+  ngay sau “Dòng”, hàng Người nộp mọi TB ghi “◐ Bước 4 – hồ sơ đã có trên VBDLIS” (tiện ích không tiếp nhận lại); phiếu ghi rõ.
+- **Hồ sơ CHƯA làm gì (bước 1 → 5)** – người dùng gửi thư mục theo người (01/12): mỗi thư mục `TBT <tờ>_<thửa>.pdf` (thông báo từng thửa, đã ký số) + `DDK.pdf` /
+  `DDK <tờ>_<thửa>.pdf` (đơn; nhiều file DDK = nhiều hồ sơ, tên = thửa đầu của đơn đó). **Dữ liệu CHỈ lấy từ thư mục người dùng gửi** (chốt 01/12: “data là lấy từ
+  forder này không lấy ở forder khác”, “làm forder này”) – không lấy CSV / Excel / RAR / dinh-file của đợt khác, không thêm TB của đợt khác vào CSV. Làm:
+  (1) file TBT có **lớp chữ** (DDK là bản scan) → đọc chữ bằng pypdfium2 (`python -I`, thêm `%APPDATA%\Python\Python311\site-packages` vào sys.path): Số TB
+  (“Số: <n>/TB-ĐKĐĐ”), tên (bỏ “Hộ ông(bà):”), CCCD, địa chỉ mục 1c, thửa / tờ mục 2a–b, địa chỉ thửa, diện tích (dấu phẩy → chấm), mục đích, nguồn gốc; kiểm
+  tên file TBT đúng tờ / thửa trong thông báo, mỗi thư mục một chủ (cùng tên + CCCD), không trùng Số TB / thửa / CCCD giữa các thư mục; dựng dòng CSV bằng
+  `bac_lung_csv.chuyen()` từng hồ sơ (`buoc4=True` rồi đổi ô Tiến độ) – Excel xã có thể sai (01/12: tên một chủ bị thiếu chữ, thông báo ghi đủ); (2) cột Tiến độ
+  hàng Người nộp ghi **“○ Chưa xong – làm từ bước 1 (hồ sơ chưa có trên VBDLIS)”** (tiện ích 1.22.6 trở lên: nạp xong TB về ○, 🤖 tiếp nhận từ bước 1; TB đã có
+  số hồ sơ thì giữ); (3) người nhiều file DDK → **đọc bảng “DANH SÁCH CÁC THỬA ĐẤT” trong từng đơn** (trang 2–4, có khi xoay) rồi tách hồ sơ theo đơn – thường khớp
+  dãy Số TB liên tiếp; mã TB của hồ sơ = Số TB của thửa đầu (nhỏ nhất); 2 đơn chồng thửa → chia theo dãy Số TB, gắn đơn có đủ dãy đó; đơn ghi thêm thửa không
+  có thông báo → không nhập, ghi Cần xem; thư mục không có DDK → ghi “thiếu đơn” (không tìm ở thư mục khác); trùng tên khác CCCD giữa các thư mục → Cần xem;
+  (4) thư mục `dinh-file\TB <số> - <họ tên> (<n> thửa)` – CHÉP + đổi tên `CHUACOGIAY_07498_<tờ>_<thửa>-TB_signed.pdf`, `…_<tờ thửa đầu>-don_signed.pdf` (tiện ích
+  chỉ nhận tên này; file gốc giữ nguyên). Ra `Downloads\data\Bắc Lũng - <tên> (<dd.mm>)\` (du-lieu.csv + phieu-kiem-tra.txt + dinh-file).
+- Luật đổi (bản đã chạy đúng 01/12, người dùng chốt – script làm hết, không sửa tay):
+  - mỗi chủ (số CCCD) = một hồ sơ; mã TB = Số TB của thửa đầu tiên của chủ đó; Ghi chú ghi Số TB từng thửa;
+  - hàng Người nộp + Chủ 1 = người đó (năm sinh, giới tính suy từ số CCCD; Căn cước công dân; Cục Cảnh sát Quản lý hành
+    chính về TTXH); họ tên, địa chỉ giữ như Excel (không viết hoa, không đọc thẻ CCCD như Việt Yên);
+  - thửa: MĐSD theo cột Loại đất (LUC), Nguồn gốc “Nhà nước giao đất không thu tiền sử dụng đất”, Thời hạn “50 năm kể từ
+    ngày cấp Giấy chứng nhận”, Địa chỉ = Địa chỉ thửa đất; Giấy tờ “Đơn đăng ký+GT”; Phường/Xã “Xã Bắc Lũng (xã Yên Sơn -
+    huyện Lục Nam cũ)”; Quy trình XA_KH2959; **Số biên nhận để trống** (tiện ích 1.22.8 trở lên tự gõ ở bước 1 theo mẫu `KH 2959.07498.<tờ>.<thửa>-…` – người dùng chốt 01/12; trước đó VBDLIS tự cấp);
+  - cột R “Thửa đất đã tồn tại” → không nhập thửa đó (chủ không còn thửa nào → không lập hồ sơ); “Scan thiếu” → vẫn nhập,
+    ghi Cần xem; cùng họ tên mà khác CCCD → Cần xem; chỗ lạ khác (Loại đất ≠ LUC, tên file pdf khác tờ/thửa, thôn không
+    khớp địa chỉ thửa, thửa trùng…) cũng vào cột Cần xem.
+- **Chỉ mã xã 07498** (Bắc Lũng). Mã khác, thiếu Số TB / Họ tên / CCCD, thửa cần nhập thiếu Số tờ / Số thửa / Diện tích /
+  Loại đất, Số TB trùng → script báo lỗi theo số dòng Excel và **không ghi file** (mã thoát 1): báo người dùng sửa Excel,
+  không tự đoán / tự sửa. Mã xã khác = đơn vị khác, chưa có quy trình.
+- Script chỉ in số đếm và số TB (không in họ tên, CCCD, địa chỉ). Báo người dùng: số hồ sơ / thửa nhập / thửa bỏ / thiếu
+  scan, các dòng “TB … – vấn đề ngắn” lấy từ phieu-kiem-tra.txt (không chép họ tên, số CCCD), đường dẫn thư mục.
+- Nhắc nạp: mở bảng điền (Alt+Q) → ô **“Xã/Phường” đầu bảng chọn “Xã Bắc Lũng”** → Dữ liệu → “Mở file CSV…” (hoặc kéo
+  thả) → `du-lieu.csv` → xem trước → “Nạp”. Nạp file Bắc Lũng khi ô đang là Phường Việt Yên thì tiện ích chặn (và ngược lại).

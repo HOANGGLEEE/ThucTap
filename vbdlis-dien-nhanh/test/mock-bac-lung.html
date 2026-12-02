@@ -551,7 +551,12 @@
     };
 
     // ----- hồ sơ -----
-    BLM.find = (sbn) => BLM.S.hoSo.find((h) => h.sbn === String(sbn == null ? '' : sbn).replace(/\D/g, '')) || null;
+    // khóa số: KH … (số gõ theo mẫu – tiện ích 1.22.8) → bỏ dấu cách, chữ hoa; số trang tự cấp → chỉ chữ số
+    BLM.key = (s) => {
+      const t = String(s == null ? '' : s);
+      return /kh/i.test(t) ? t.replace(/\s+/g, '').toUpperCase() : t.replace(/\D/g, '');
+    };
+    BLM.find = (sbn) => BLM.S.hoSo.find((h) => BLM.key(h.sbn) === BLM.key(sbn)) || null;
     BLM.cur = () => (BLM.S.cur ? BLM.find(BLM.S.cur) : null);
     BLM.holder = (hs) => (hs && hs.nhan && hs.nhan.length ? hs.nhan[hs.nhan.length - 1].acct : '');
     // số biên nhận VBDLIS cấp: '74981' + '2026' + 6 chữ số tăng dần (15 chữ số liền)
@@ -868,17 +873,20 @@
       try {
         if (f.phuong !== C.PHUONG) BLM.trap('LƯU HỒ SƠ VỚI PHƯỜNG/XÃ “' + f.phuong + '” (đúng: “' + C.PHUONG + '”)');
         if (f.qt !== C.QUY_TRINH) BLM.trap('LƯU HỒ SƠ VỚI QUY TRÌNH KHÁC: “' + f.qt.slice(0, 60) + '…”');
-        if (f.sbn) BLM.trap('Ô SỐ BIÊN NHẬN BỊ GÕ “' + f.sbn + '” (Bắc Lũng để trống – VBDLIS tự cấp)');
+        // (tiện ích 1.22.8) Bắc Lũng gõ số theo mẫu KH 2959.07498.<tờ>.<thửa>-… – trống / khác mẫu (vd. mã xã Việt Yên 07777) → bẫy
+        if (!/^KH 2959\.07498\.\d+\.\d+(-\d+\.\d+)*$/.test(f.sbn.trim())) BLM.trap('Ô SỐ BIÊN NHẬN “' + f.sbn + '” KHÔNG THEO MẪU KH 2959.07498.<tờ>.<thửa>-…');
         if (f.thua) BLM.trap('BẢNG THỬA CÓ ' + f.thua + ' THỬA (Bắc Lũng không thêm thửa)');
         const gts = f.giayTo.filter((g) => g.ten === C.GIAY_TO);
         if (gts.length !== 1 || f.giayTo.length !== 1) BLM.trap('BẢNG GIẤY TỜ CÓ ' + f.giayTo.length + ' DÒNG (' + gts.length + ' dòng “' + C.GIAY_TO + '”) – đúng: 1 dòng');
         if (gts.length && !gts[0].file) BLM.trap('LƯU HỒ SƠ KHI DÒNG “' + C.GIAY_TO + '” CHƯA CÓ TỆP');
         if (gts.length && !gts[0].motCua) BLM.trap('LƯU HỒ SƠ KHI CHƯA TÍCH “Giấy tờ gửi về một cửa”');
-        const trung = BLM.S.hoSo.find((h) => h.nguoiNop.toLowerCase() === f.nguoiNop.toLowerCase());
+        // __mockBlTuCap = true (hoặc sessionStorage mockBlTuCap = '1' – còn qua tải lại trang): trang bỏ số đã gõ, tự cấp 15 chữ số (thử)
+        const go = window.__mockBlTuCap || sessionStorage.getItem('mockBlTuCap') === '1' ? '' : f.sbn.trim();
+        const daDung = !!go && !!BLM.find(go); // số đã có hồ sơ → trang không lưu (không tạo hồ sơ trùng)
+        const trung = !daDung && BLM.S.hoSo.find((h) => h.nguoiNop.toLowerCase() === f.nguoiNop.toLowerCase());
         if (trung) BLM.trap('CÓ THỂ TIẾP NHẬN TRÙNG: người nộp “' + f.nguoiNop + '” đã có hồ sơ ' + trung.sbn);
         await BLM.busy(1500);
-        const go = f.sbn.replace(/\D/g, '');
-        if (go && BLM.find(go)) {
+        if (daDung) {
           BLM.log('(trang báo: số biên nhận đã dùng cho hồ sơ khác – không lưu)');
           return BLM.confirm('THÔNG BÁO', ['Số biên nhận ' + esc(f.sbn) + ' đã được sử dụng cho hồ sơ khác'], [{ text: 'ĐỒNG Ý', cls: 'btn-orange' }]);
         }
@@ -975,9 +983,18 @@
     // khung phải “Thông tin hồ sơ” của dòng đang chọn (nhãn / giá trị là chữ)
     function ttHoSo(h) {
       const dong = (a, b) => `<div class="ttRow"><div class="ttLabel">${a}</div><div class="ttValue">${esc(b)}</div></div>`;
+      // (1.22.4 – như ảnh trang thật 01/12) Thông tin người nộp, Danh sách thửa đất (tiếp nhận không thêm thửa), Giấy tờ đính kèm (N) kèm tên file
+      // Giấy tờ đính kèm hiện giấy tờ hiện có: bước 4 đã đính (hs.gtdk – “THÔNG BÁO THỬA <tờ>_<thửa>”…) hoặc giấy tờ lúc tiếp nhận
+      const gts = (h.gtdk && h.gtdk.length ? h.gtdk : h.giayTo) || [];
+      const muc = (t) => `<div class="ttRow" style="margin-top:6px;font-weight:bold"><a href="javascript:;" class="ttMuc">${t}</a></div>`;
       return (
         dong('Tỉnh/thành phố', C.TINH) + dong('Phường/xã', 'Xã Bắc Lũng') + dong('Số biên nhận', h.sbn) + dong('Ngày tiếp nhận', h.ngayTN) + dong('Ngày hẹn trả', '15/12/2026 07:00') +
-        dong('Trạng thái', BLM.BUOC[h.step] || '')
+        dong('Trạng thái', BLM.BUOC[h.step] || '') +
+        muc('Thông tin người nộp đơn') + dong('Người nộp đơn', h.nguoiNop || '') + dong('Địa chỉ', 'Xã Bắc Lũng, Thành phố Bắc Ninh') + dong('CMND/CCCD', h.cccdNop || '(không có thông tin)') +
+        dong('Số điện thoại', '0900000000') +
+        muc('Danh sách thửa đất') + '<div class="ttRow"><i>Không có thông tin thửa đất</i></div>' +
+        muc(`Giấy tờ đính kèm (${gts.length})`) +
+        gts.map((g) => `<div class="ttRow">${esc(g.ten)} – Bản chính: 1 - Bản sao: 0${g.file && !h.anTenFile ? ` <a href="javascript:;" title="${esc(g.file)}">📎</a>` : ' 📎'}</div>`).join('')
       );
     }
     function veChonDs() {
@@ -988,9 +1005,32 @@
     }
     function veDs() {
       const S = BLM.S;
-      const rows = dsHang();
+      const het = dsHang();
+      // (1.22.9) ?trang=N: phân trang N dòng (mặc định: hiện hết, không có thanh trang)
+      const co = +new URLSearchParams(location.search).get('trang') || 0;
+      const soTr = co ? Math.max(1, Math.ceil(het.length / co)) : 1;
+      S.dsTr = Math.min(Math.max(1, S.dsTr || 1), soTr);
+      const tu = co ? (S.dsTr - 1) * co : 0;
+      const rows = co ? het.slice(tu, tu + co) : het;
       $id('mockDsRows').innerHTML = rows.length ? rows.map(dongDs).join('') : '<tr><td colspan="5" style="text-align:center;color:#888">Không tìm thấy hồ sơ nào</td></tr>';
-      $id('mockDsInfo').textContent = `Hiển thị từ ${rows.length ? 1 : 0} đến ${rows.length} trong tổng số ${rows.length} hồ sơ tiếp nhận`;
+      $id('mockDsInfo').textContent = `Hiển thị từ ${rows.length ? tu + 1 : 0} đến ${tu + rows.length} trong tổng số ${het.length} hồ sơ tiếp nhận`;
+      let pt = $id('mockDsTrang');
+      if (co && !pt) {
+        $id('mockDsInfo').insertAdjacentHTML('afterend', '<ul class="pagination" id="mockDsTrang"></ul>');
+        pt = $id('mockDsTrang');
+        pt.addEventListener('click', (e) => {
+          const a = e.target.closest('a[data-tr]');
+          if (!a) return;
+          setTimeout(() => {
+            S.dsTr = +a.getAttribute('data-tr');
+            veDs();
+          }, 400);
+        });
+      }
+      if (pt)
+        pt.innerHTML = [['«', 1], ['‹', S.dsTr - 1], ...Array.from({ length: soTr }, (_, k) => [k + 1, k + 1]), ['›', S.dsTr + 1], ['»', soTr]]
+          .map(([t, n]) => `<li class="${t === S.dsTr ? 'active' : n < 1 || n > soTr || (typeof t === 'string' && n === S.dsTr) ? 'disabled' : ''}" style="display:inline-block;margin:0 4px"><a href="javascript:;" data-tr="${Math.min(soTr, Math.max(1, n))}">${t}</a></li>`)
+          .join('');
       if (S.chon && !rows.some((h) => h.sbn === S.chon)) S.chon = '';
       veChonDs();
     }
@@ -1436,7 +1476,7 @@
       add(o) {
         o = o || {};
         const step = Math.min(5, Math.max(1, parseInt(o.step, 10) || 2));
-        const so0 = o.sbn ? String(o.sbn).replace(/\D/g, '') : '';
+        const so0 = o.sbn ? (/kh/i.test(String(o.sbn)) ? String(o.sbn).trim() : String(o.sbn).replace(/\D/g, '')) : '';
         if (so0 && BLM.find(so0)) {
           BLM.log('(mockBL.add: số ' + so0 + ' đã có – không thêm)');
           return BLM.find(so0);

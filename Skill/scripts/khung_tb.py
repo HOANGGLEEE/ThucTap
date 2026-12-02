@@ -6,7 +6,8 @@ Dùng:
   python khung_tb.py "<thư mục cha chứa nhiều thư mục TB xxxx>" --ra "<thư mục data>"
 
 Việc script làm (chỉ dựa vào TÊN FILE, chưa đọc nội dung PDF):
-  - tìm các cặp `KH 2959.07777.<tờ>.<thửa>-….TBXN.pdf` / `.DDK.pdf`, đếm trang từng file;
+  - tìm các cặp `KH 2959.07777.<tờ>.<thửa>-….TBXN.pdf` / `.DDK.pdf`, đếm trang từng file
+    (mã xã 07498 = Xã Bắc Lũng: số biên nhận KH 2959.07498.…, Phường/Xã, Quy trình, Giấy tờ, thời hạn, nguồn gốc của Bắc Lũng);
   - thư mục có 2 cặp trở lên mà nội dung TBXN giống nhau (so ảnh từng trang – bản sao ký số lại vẫn tính là giống)
     = 1 TB bị tách tên vì tên file quá dài
     → gộp lại thành 1 TB, Số biên nhận = KH 2959.07777. + TẤT CẢ tờ.thửa (nối bằng “-”);
@@ -25,7 +26,11 @@ import unicodedata
 PREFIX = 'KH 2959.07777.'
 NGUON_GOC = 'Công nhận QSDĐ như giao đất không thu tiền sử dụng đất'
 GIAY_TO = ['Đơn đăng ký', 'Thông báo xác nhận kết quả đăng ký']
-RE_FILE = re.compile(r'^KH\s*2959\.07777\.(.+?)\.(TBXN|DDK)\.pdf$', re.I)
+RE_FILE = re.compile(r'^KH\s*2959\.(07777|07498)\.(.+?)\.(TBXN|DDK)\.pdf$', re.I)
+# Xã Bắc Lũng (mã xã 07498, từ 02/12 làm như Việt Yên): giá trị chung giống tiện ích (K.bl.C trong panel.js)
+BL = {'prefix': 'KH 2959.07498.', 'phuongXa': 'Xã Bắc Lũng (xã Yên Sơn - huyện Lục Nam cũ)', 'quyTrinh': 'XA_KH2959',
+      'giayTo': ['Đơn đăng ký+GT'], 'thoiHan': '50 năm kể từ ngày cấp Giấy chứng nhận',
+      'nguonGoc': 'Nhà nước giao đất không thu tiền sử dụng đất'}
 RE_PAIR = re.compile(r'^(\d+)\.(\d+[A-Za-z]?)$')
 RE_TB = re.compile(r'TB\s*[_\- ]?\s*(\d{2,5})', re.I)
 
@@ -83,6 +88,7 @@ def scan_folder(folder):
         return None, [], lines
     groups = {}
     others = []
+    ma = set()  # mã xã trong tên file: 07777 Việt Yên, 07498 Xã Bắc Lũng
     for f in sorted(os.listdir(folder)):
         if not f.lower().endswith('.pdf'):
             continue
@@ -90,7 +96,8 @@ def scan_folder(folder):
         if not mm:
             others.append(f)
             continue
-        groups.setdefault(mm.group(1).strip(), {})[mm.group(2).upper()] = os.path.join(folder, f)
+        ma.add(mm.group(1))
+        groups.setdefault(mm.group(2).strip(), {})[mm.group(3).upper()] = os.path.join(folder, f)
     for f in others:
         lines.append(f'  ? file không đúng mẫu tên 25.10, bỏ qua: {f}')
     if not groups:
@@ -137,6 +144,13 @@ def scan_folder(folder):
         for k, h in enumerate(halves, 1):
             out.append((f'{tb}-{k}', h['pairs'], f'Thư mục TB {tb} có nhiều cặp PDF khác nội dung – đây là cặp “{h["stem"]}”.'))
 
+    if len(ma) > 1:
+        lines.append('  ✗ thư mục có file của cả Việt Yên (07777) lẫn Bắc Lũng (07498) – tách ra rồi chạy lại')
+        return tb, [], lines
+    bl = '07498' in ma
+    prefix = BL['prefix'] if bl else PREFIX
+    if bl:
+        lines.append('  • Xã Bắc Lũng (mã xã 07498)')
     result = []
     for tb_id, pairs, note in out:
         thua = []
@@ -144,19 +158,23 @@ def scan_folder(folder):
             mm = RE_PAIR.match(p)
             to, so = (mm.group(1), mm.group(2)) if mm else ('', p)
             thua.append({'soThua': so, 'soTo': to, 'dienTich': '', 'mdsd': '', 'diaChi': '',
-                         'thoiHan': '50 năm', 'nguonGoc': NGUON_GOC})
-        result.append({
+                         'thoiHan': BL['thoiHan'] if bl else '50 năm', 'nguonGoc': BL['nguonGoc'] if bl else NGUON_GOC})
+        it = {
             'tb': tb_id,
-            'soBienNhan': PREFIX + '-'.join(pairs),
+            'soBienNhan': prefix + '-'.join(pairs),
             'diaChiTaiSan': '',
             'nguoiNop': {'hoTen': '', 'soGiayTo': '', 'diaChi': ''},
             'chu': [{'hoTen': '', 'namSinh': '', 'gioiTinh': '', 'loaiGiayTo': 'Căn cước công dân',
                      'soGiayTo': '', 'noiCap': '', 'diaChi': ''}],
             'thua': thua,
-            'giayTo': list(GIAY_TO),
+            'giayTo': list(BL['giayTo'] if bl else GIAY_TO),
             'ghiChu': note,
-        })
-        lines.append(f'  → TB {tb_id}: {len(pairs)} thửa | Số biên nhận: {PREFIX + "-".join(pairs)}')
+        }
+        if bl:
+            it['phuongXa'] = BL['phuongXa']
+            it['quyTrinh'] = BL['quyTrinh']
+        result.append(it)
+        lines.append(f'  → TB {tb_id}: {len(pairs)} thửa | Số biên nhận: {prefix + "-".join(pairs)}')
     return tb, result, lines
 
 

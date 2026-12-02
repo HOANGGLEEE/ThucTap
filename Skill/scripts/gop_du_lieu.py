@@ -34,6 +34,22 @@ import sys
 import unicodedata
 
 PREFIX = 'KH 2959.07777.'
+# Xã Bắc Lũng (mã xã 07498, từ 02/12 làm từ scan TBXN + DDK như Việt Yên): số biên nhận KH 2959.07498.…, các giá trị chung
+# giống tiện ích (K.bl.C trong panel.js) – tiện ích Bắc Lũng luôn chọn thời hạn / nguồn gốc này
+BL_MA = '07498'
+BL_PREFIX = 'KH 2959.07498.'
+BL_PHUONG = 'Xã Bắc Lũng (xã Yên Sơn - huyện Lục Nam cũ)'
+BL_QUY_TRINH = 'XA_KH2959'
+BL_GIAY_TO = ['Đơn đăng ký+GT']
+BL_THOI_HAN = '50 năm kể từ ngày cấp Giấy chứng nhận'
+BL_NGUON_GOC = 'Nhà nước giao đất không thu tiền sử dụng đất'
+
+
+def la_bac_lung(x):
+    """TB của Xã Bắc Lũng: số biên nhận KH 2959.07498… hoặc cột Phường/Xã ghi Bắc Lũng."""
+    sbn = unicodedata.normalize('NFC', str(x.get('soBienNhan') or ''))
+    px = unicodedata.normalize('NFC', str(x.get('phuongXa') or '')).lower()
+    return bool(re.search(r'2959\s*\.\s*07498', sbn)) or 'bắc lũng' in px
 OUT = 'du-lieu.json'
 NGUON_GOC = 'Công nhận QSDĐ như giao đất không thu tiền sử dụng đất'
 THOI_HAN = '50 năm'
@@ -416,6 +432,7 @@ def normalize(x, warn, notes):
     x['tb'] = nfc(x.get('tb'))
     thua = x.get('thua') or []
     x['thua'] = thua
+    bl = la_bac_lung(x)  # Xã Bắc Lũng (07498): giá trị chung riêng, đất ở không đổi ODT
     # địa chỉ chung của TB (để điền chỗ trống)
     addr = nfc(x.get('diaChiTaiSan')) or next((nfc(t.get('diaChi')) for t in thua if nfc(t.get('diaChi'))), '') \
         or nfc((x.get('nguoiNop') or {}).get('diaChi'))
@@ -437,7 +454,7 @@ def normalize(x, warn, notes):
         if not t.get('dienTich'):
             miss_area.append(who)
         md = nfc(t.get('mdsd'))
-        if DAT_O_RE.match(md):
+        if DAT_O_RE.match(md) and not bl:  # Bắc Lũng là xã: đất ở giữ ONT, không đổi ODT
             # đất ở: ONT / ONT+CLN → ODT, nguồn gốc có thu tiền, thời hạn lâu dài
             t['mdsd'] = 'ODT'
             if nfc(t.get('nguonGoc')) in ('', NGUON_GOC):
@@ -450,10 +467,10 @@ def normalize(x, warn, notes):
         if not t['mdsd']:
             miss_md.append(who)
         if not nfc(t.get('thoiHan')):
-            t['thoiHan'] = THOI_HAN
+            t['thoiHan'] = BL_THOI_HAN if bl else THOI_HAN
             filled_th += 1
         if not nfc(t.get('nguonGoc')):
-            t['nguonGoc'] = NGUON_GOC
+            t['nguonGoc'] = BL_NGUON_GOC if bl else NGUON_GOC
             filled_ng += 1
         if not nfc(t.get('diaChi')):
             if addr:
@@ -474,13 +491,13 @@ def normalize(x, warn, notes):
     sbn = re.sub(r'\s+', ' ', nfc(x.get('soBienNhan')))
     if not sbn:
         if thua and not bad_pair:
-            x['soBienNhan'] = PREFIX + '-'.join(pairs)
+            x['soBienNhan'] = (BL_PREFIX if bl else PREFIX) + '-'.join(pairs)
             notes.append('Số biên nhận dựng theo danh sách thửa (mẫu tên 25.10) – kiểm tra lại')
         else:
             warn.append('thiếu Số biên nhận')
     else:
         x['soBienNhan'] = sbn
-        m = re.match(r'^KH\s*2959\.07777\.(.+)$', sbn)
+        m = re.match(r'^KH\s*2959\.(?:07777|07498)\.(.+)$', sbn)
         if m:
             got = [p.strip() for p in m.group(1).split('-')]
             if got != pairs:
@@ -559,7 +576,12 @@ def normalize(x, warn, notes):
     if not nfc(x.get('diaChiTaiSan')) and addr:
         x['diaChiTaiSan'] = addr
     if not x.get('giayTo'):
-        x['giayTo'] = list(GIAY_TO)
+        x['giayTo'] = list(BL_GIAY_TO if bl else GIAY_TO)
+    if bl:
+        if not nfc(x.get('phuongXa')):
+            x['phuongXa'] = BL_PHUONG
+        if not nfc(x.get('quyTrinh')):
+            x['quyTrinh'] = BL_QUY_TRINH
     if notes:
         old = nfc(x.get('ghiChu'))
         add = [n for n in notes if n not in old]

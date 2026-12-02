@@ -50,7 +50,7 @@ LOI, CANH, GHI = 'LỖI', 'CẢNH BÁO', 'GHI CHÚ'
 LAST_PHIEU = None
 NAM_NAY = datetime.date.today().year
 
-RE_FILE = re.compile(r'^KH\s*2959\.07777\.(.+?)\.(TBXN|DDK)\.pdf$', re.I)
+RE_FILE = re.compile(r'^KH\s*2959\.(?:07777|07498)\.(.+?)\.(TBXN|DDK)\.pdf$', re.I)  # 07777 Việt Yên, 07498 Xã Bắc Lũng
 RE_PAIR = re.compile(r'^(\d+)\.(\d+[A-Za-z]?)$')
 RE_TB_DIR = re.compile(r'^\s*TB\s*[_\- ]?\s*(\d{2,6})(?!\d)', re.I)
 RE_TB_FILE = re.compile(r'^TB[_\- ]?(\d+(?:-\d+)?)\.json$', re.I)
@@ -472,11 +472,13 @@ def kiem_tb(tb, x, P):
     if not sbn_s:
         P.loi(tb, 'thiếu Số biên nhận (soBienNhan)')
     elif thua and None not in pairs:
-        dung = PREFIX + '-'.join(pairs)
+        bl = bool(re.search(r'2959\s*\.\s*07498', sbn_s)) or 'bắc lũng' in s(x.get('phuongXa')).lower()
+        pre = 'KH 2959.07498.' if bl else PREFIX  # Xã Bắc Lũng: mã xã 07498
+        dung = pre + '-'.join(pairs)
         if sbn != dung:
-            m = re.match(r'^KH\s*2959\s*\.\s*07777\s*\.(.*)$', sbn_s)
+            m = re.match(r'^KH\s*2959\s*\.\s*' + ('07498' if bl else '07777') + r'\s*\.(.*)$', sbn_s)
             if not m:
-                P.loi(tb, f'Số biên nhận “{sbn_s}” không bắt đầu bằng “{PREFIX}”')
+                P.loi(tb, f'Số biên nhận “{sbn_s}” không bắt đầu bằng “{pre}”')
             else:
                 got = [p.strip() for p in m.group(1).split('-') if p.strip()]
                 if got == pairs:

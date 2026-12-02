@@ -1,4 +1,5 @@
-// VBDLIS Điền Nhanh – (01/12 – Bắc Lũng) BƯỚC 1 (tài khoản chuyên viên): màn hình Tiếp nhận hồ sơ → Lưu hồ sơ (VBDLIS tự cấp số biên nhận) → đọc lại số
+// VBDLIS Điền Nhanh – (01/12 – Bắc Lũng) BƯỚC 1 (tài khoản chuyên viên): màn hình Tiếp nhận hồ sơ → Số biên nhận theo mẫu KH 2959.07498.<tờ>.<thửa>-…
+// (1.22.8 – trước đó để trống cho VBDLIS tự cấp) → Lưu hồ sơ → đọc lại số
 // → Xử lý hồ sơ → Quy trình “Tiếp nhận hồ sơ” → Chuyển tiếp “2. Chuyên viên” cho chính tài khoản đó (KHÔNG tích “Đã xử lý”).
 // Nạp TRƯỚC panel.js, cùng thế giới content script; panel.js gọi window.__vbdlisBL.buoc1(K, C, x, sig):
 //   K – hàm của panel (K.bl: hàm riêng Bắc Lũng), C – ngữ cảnh lần chạy (step, stopIf, alive, dlgNow, waitDialogs, topNow, setTb),
@@ -182,7 +183,7 @@
   }
 
   // ---------- (01/12 – Bắc Lũng) màn hình Tiếp nhận hồ sơ (chưa lưu) ----------
-  // Phường/Xã → Quy trình → Người nộp (chỉ họ tên; Số biên nhận để trống, không thêm thửa) → Giấy tờ đính kèm (dòng “Đơn đăng ký+GT”,
+  // Phường/Xã → Quy trình → Số biên nhận theo mẫu (1.22.8) → Người nộp (chỉ họ tên; không thêm thửa) → Giấy tờ đính kèm (dòng “Đơn đăng ký+GT”,
   // Tải lên file TB đã ký của thửa đầu, tích “Giấy tờ gửi về một cửa”) → kiểm lại → Lưu hồ sơ
   async function recv(K, C, x) {
     const B = K.bl.C;
@@ -202,6 +203,12 @@
     if (!hoTen) throw new Error(`dữ liệu TB ${id} chưa có họ tên người nộp hồ sơ`);
     if (!t1 || !String(t1.soTo || '').trim() || !String(t1.soThua || '').trim())
       throw new Error(`dữ liệu TB ${id} chưa có số tờ / số thửa của thửa đầu (cần để chọn file TB)`);
+    // (1.22.8 – bạn 01/12: “tự đặt tên theo mẫu đi”) số biên nhận theo mẫu KH 2959.07498.<tờ>.<thửa>-… – không TB nào khác (cùng bộ thửa) có số này
+    const plan = K.bl.sbnPlan(x);
+    const planK = K.bl.soKey(plan);
+    if (!planK) throw new Error(`không lập được số biên nhận theo mẫu cho TB ${id} (thiếu số tờ / số thửa)`);
+    const dupT = K.S.data.filter((y) => y !== x && (K.bl.soKey(K.bl.sbnPlan(y)) === planK || K.bl.soOf(y) === planK));
+    if (dupT.length) throw new Error(`số biên nhận theo mẫu ${plan} trùng với TB ${dupT.map((y) => y.tb).join(', ')} (cùng bộ thửa) – bạn sửa dữ liệu rồi bỏ tạm hoãn`);
     await mustCv1(K, 'Lưu hồ sơ'); // sai tài khoản → không điền gì
     const open0 = await C.topNow();
     if (open0) throw new Error(`đang mở ${open0.name || 'một cửa sổ'} – đóng cửa sổ đó rồi để 🤖 làm tiếp`);
@@ -216,7 +223,7 @@
     const thuaT = (await K.act('readThuaTable')).find((f) => f.found);
     const rows = gtRows(K, B.GIAY_TO);
     const why =
-      (sbn && `ô “Số biên nhận” đang là “${sbn}”`) ||
+      (sbn && K.bl.soKey(sbn) !== planK && `ô “Số biên nhận” đang là “${sbn}”`) ||
       (nn && !sameV(nn, hoTen) && `ô “Người nộp hồ sơ” đang là “${nn}”`) ||
       (thuaT && thuaT.rows.length && `bảng thửa đang có ${thuaT.rows.length} thửa`) ||
       (rows.length > 1 && `bảng giấy tờ có ${rows.length} dòng “${B.GIAY_TO}”`) ||
@@ -287,6 +294,18 @@
     }
     C.stopIf();
 
+    // 2b. (1.22.8 – bạn 01/12: “tự đặt tên theo mẫu đi”, chọn “KH 2959.07498.tờ.thửa”) Số biên nhận theo mẫu như Việt Yên, đúng thứ tự thửa của TB
+    cur = C.step('Số biên nhận (theo mẫu)');
+    if (K.bl.soKey(await K.readField('Số biên nhận')) === planK) cur.skip('đã có ' + plan);
+    else {
+      K.mustFill(await K.fillSec('soBN', { soBienNhan: plan }, true));
+      await K.sleep(200);
+      const v = String((await K.readField('Số biên nhận')) || '').trim();
+      if (K.bl.soKey(v) !== planK) throw new Error(`chưa gõ được ô “Số biên nhận” – trên trang đang ${v ? `là “${v}”` : 'trống'}, cần “${plan}”`);
+      cur.ok(plan);
+    }
+    C.stopIf();
+
     // 3. Người nộp hồ sơ: chỉ họ tên (không gõ Số giấy tờ / SĐT / Email; địa chỉ trang tự điền theo Phường/Xã)
     cur = C.step('Người nộp hồ sơ');
     await C.waitDialogs(cur);
@@ -346,7 +365,7 @@
     await K.sleep(1000);
     const bad = [];
     const sb2 = String((await K.readField('Số biên nhận')) || '').trim();
-    if (sb2) bad.push(`ô “Số biên nhận” đang là “${sb2}” (Bắc Lũng để trống – VBDLIS tự cấp số)`);
+    if (K.bl.soKey(sb2) !== planK) bad.push(sb2 ? `ô “Số biên nhận” đang là “${sb2}”, khác số theo mẫu “${plan}”` : `ô “Số biên nhận” trống (cần “${plan}”)`);
     const nn2 = await K.readField('Người nộp hồ sơ');
     if (!sameV(nn2, hoTen)) bad.push(nn2 == null ? 'không đọc lại được ô “Người nộp hồ sơ”' : `ô “Người nộp hồ sơ” đang là “${nn2}”`);
     for (const label of ['Địa chỉ tài sản', 'Địa chỉ']) {
@@ -371,6 +390,8 @@
   // → đọc số VBDLIS cấp (K.bl.captureSo) → ghi đã tiếp nhận → bỏ file TB đã dùng khỏi hàng chờ → màn hình hồ sơ → Xử lý hồ sơ
   async function save(K, C, x, item) {
     const id = String(x.tb);
+    const plan = K.bl.sbnPlan(x);
+    const planK = K.bl.soKey(plan);
     let cur = C.step('Bấm “Lưu hồ sơ”');
     await C.waitDialogs(cur);
     await mustCv1(K, 'Lưu hồ sơ');
@@ -392,6 +413,25 @@
       if ((K.S.lastMsg.tn || 0) > t0 || K.toastsSince(t0).some((y) => /luu ho so thanh cong/.test(y.text))) break;
       // hộp xác nhận thêm mới → Đồng ý; hộp đã dạy ở tab Trường / “đồng ý hết” → như Việt Yên; hộp lạ → chờ bạn trả lời
       let d = await C.dlgNow(LHS, true);
+      // (1.22.8) “Số biên nhận … đã được sử dụng cho hồ sơ khác” cho ĐÚNG số theo mẫu của TB này (bộ thửa của TB) → hồ sơ đã có trên VBDLIS (lần chạy
+      // trước / bạn đã tiếp nhận): KHÔNG tiếp nhận lại – ghi số + đã tiếp nhận, Đồng ý hộp báo, sang Danh sách hồ sơ thụ lý tìm hồ sơ số đó (kiểm người
+      // nộp khi mở) và làm tiếp – như Việt Yên
+      if (d && !d.answered && planK && K.bl.sbnUsed.test(K.norm(d.text || ''))) {
+        const inText = K.bl.soKey(d.text || '');
+        const inField = K.bl.soKey((await K.readField('Số biên nhận')) || '');
+        if (inText === planK || (!inText && inField === planK)) {
+          await K.setMark(id, 'tnClick', null);
+          x.soBienNhan = plan;
+          K.markDirty(x);
+          await K.setMark(id, 'sbn', plan);
+          K.markStage(id, 'tn', 'suy');
+          const okD = okOf(await K.act('answerDialog', { rules: [{ re: K.bl.sbnUsed.source, btn: ['Đồng ý', 'OK', 'Đóng'] }] }));
+          setRun('');
+          K.S.blSbnSeen = { so: planK, at: 0 }; // màn Tiếp nhận còn số này → bộ theo dõi sang Danh sách hồ sơ thụ lý ngay (không chờ 90 giây)
+          cur.ok(`trang báo số ${plan} đã có hồ sơ – hồ sơ của TB ${id} đã có trên VBDLIS: không tiếp nhận lại; ${okD ? 'đã bấm Đồng ý hộp báo, ' : ''}🤖 tìm hồ sơ đó ở Danh sách hồ sơ thụ lý và làm tiếp`);
+          return;
+        }
+      }
       if (d && !d.answered) {
         const d2 = await C.dlgNow(LHS);
         if (d2 && d2.answered) continue;
@@ -415,7 +455,9 @@
     setRun('');
 
     // số biên nhận VBDLIS vừa cấp (15 chữ số) → ghi cho TB; trang chưa hiện số (đang sang màn hình hồ sơ) → chờ nút “Xử lý hồ sơ” rồi đọc lại 1 lần
-    cur = C.step('Đọc số biên nhận VBDLIS cấp');
+    cur = C.step('Đọc số biên nhận của hồ sơ vừa lưu');
+    // (1.22.8) ô Số biên nhận còn số 🤖 vừa gõ → chờ trang hiện hồ sơ vừa lưu (nút “Xử lý hồ sơ”, ≤ 20 giây) rồi mới đọc số trên trang
+    if (planK) await K.waitUntil(() => !!K.btnXuLyHoSo(), 20000 * K.slowK(), C.alive);
     let so;
     try {
       so = await K.bl.captureSo(x, C);
@@ -424,7 +466,7 @@
       so = await K.bl.captureSo(x, C);
     }
     K.markStage(id, 'tn', 'auto');
-    cur.ok(so);
+    cur.ok(K.bl.soDisp(so) + (planK && so !== planK ? ` – VBDLIS ghi số này, khác số đã gõ ${plan}` : ''));
     // file TB đã ký của thửa đầu GIỮ trong hàng chờ: bước 4 dùng lại cho dòng “THÔNG BÁO THỬA” của thửa đó
 
     cur = C.step('Chờ màn hình hồ sơ (nút “Xử lý hồ sơ”)');
@@ -474,7 +516,7 @@
     const so = await screenSo(K, C, x, sure);
     C.setTb(x);
     if (!stOf(K, x).tn) K.markStage(String(x.tb), 'tn', 'suy');
-    cur.ok(`${so} – TB ${x.tb}`);
+    cur.ok(`${K.bl.soDisp(so)} – TB ${x.tb}`);
     return so;
   }
   // màn hình hồ sơ đã lưu (nút “Xử lý hồ sơ”): đúng TB → Xử lý hồ sơ → Quy trình

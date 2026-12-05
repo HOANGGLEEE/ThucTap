@@ -88,13 +88,16 @@ XL_COLS = [  # thứ tự cột như đầu (người dùng 25/11: “cứ ghi n
     ('tb', 'TB'), ('dong', 'Dòng'), ('hoTen', 'Họ tên'), ('namSinh', 'Năm sinh'), ('gioiTinh', 'Giới tính'),
     ('loaiGiayTo', 'Loại giấy tờ'), ('soGiayTo', 'Số giấy tờ'), ('noiCap', 'Nơi cấp'), ('soTo', 'Số tờ'), ('soThua', 'Số thửa'),
     ('dienTich', 'Diện tích'), ('dienTichPL', 'Diện tích PL'), ('mdsd', 'MĐSD'), ('nguonGoc', 'Nguồn gốc'), ('thoiHan', 'Thời hạn'),
-    ('diaChi', 'Địa chỉ'), ('soBienNhan', 'Số biên nhận'), ('diaChiTaiSan', 'Địa chỉ tài sản'), ('giayTo', 'Giấy tờ'),
+    ('diaChi', 'Địa chỉ'), ('soBienNhan', 'Số biên nhận'), ('ngayThongBao', 'Ngày thông báo'), ('diaChiTaiSan', 'Địa chỉ tài sản'),
+    ('giayTo', 'Giấy tờ'),
     ('ghiChu', 'Ghi chú'), ('phuongXa', 'Phường/Xã'), ('quyTrinh', 'Quy trình'), ('dieuKienCapGiay', 'Điều kiện cấp giấy'),
     ('dangKyLanDau', 'Đăng ký lần đầu'), ('loaiDoiTuong', 'Loại đối tượng'), ('danToc', 'Dân tộc'), ('quocTich', 'Quốc tịch'),
     ('canXem', 'Cần xem'),
 ]
-XL_OPT = {'dienTichPL', 'phuongXa', 'quyTrinh', 'dieuKienCapGiay', 'dangKyLanDau', 'loaiDoiTuong', 'danToc', 'quocTich'}
-XL_TB = ['soBienNhan', 'diaChiTaiSan', 'giayTo', 'ghiChu', 'phuongXa', 'quyTrinh', 'dieuKienCapGiay', 'dangKyLanDau']
+XL_OPT = {'dienTichPL', 'ngayThongBao', 'phuongXa', 'quyTrinh', 'dieuKienCapGiay', 'dangKyLanDau', 'loaiDoiTuong', 'danToc', 'quocTich'}
+# 05/12: ngayThongBao (ngày ghi trên TBXN) – app VBDLIS Tự Động lấy cho cột “Ngày thông báo” của file bàn giao (TBXN Việt Yên là ảnh quét,
+# app không tự đọc được); để CUỐI danh sách (XL_TB[2:] dùng bên dưới)
+XL_TB = ['soBienNhan', 'diaChiTaiSan', 'giayTo', 'ghiChu', 'phuongXa', 'quyTrinh', 'dieuKienCapGiay', 'dangKyLanDau', 'ngayThongBao']
 XL_CHU = ['hoTen', 'namSinh', 'gioiTinh', 'loaiGiayTo', 'soGiayTo', 'noiCap', 'diaChi', 'loaiDoiTuong', 'danToc', 'quocTich']
 XL_THUA = ['soThua', 'soTo', 'dienTich', 'dienTichPL', 'mdsd', 'diaChi', 'thoiHan', 'nguonGoc']
 XL_NOP = ['hoTen', 'soGiayTo', 'diaChi']
@@ -103,7 +106,8 @@ XL_ALIAS = {'so tb': 'tb', 'tb so': 'tb', 'so thong bao': 'tb', 'loai dong': 'do
             'so cccd': 'soGiayTo', 'cccd': 'soGiayTo', 'so dinh danh': 'soGiayTo', 'to': 'soTo', 'to ban do': 'soTo',
             'so to ban do': 'soTo', 'thua': 'soThua', 'thua so': 'soThua', 'dien tich m2': 'dienTich', 'muc dich': 'mdsd',
             'muc dich su dung': 'mdsd', 'loai dat': 'mdsd', 'mdsd cap giay': 'mdsd', 'so bn': 'soBienNhan',
-            'dia chi thua': 'diaChi', 'thoi han sd': 'thoiHan', 'nguon goc dat': 'nguonGoc'}
+            'dia chi thua': 'diaChi', 'thoi han sd': 'thoiHan', 'nguon goc dat': 'nguonGoc',
+            'ngay tb': 'ngayThongBao', 'ngay tbxn': 'ngayThongBao', 'ngay thong bao xac nhan': 'ngayThongBao'}
 
 
 def _k(s):
@@ -508,6 +512,15 @@ def normalize(x, warn, notes):
                     lack = [p for p in pairs if p not in got]
                     warn.append('Số biên nhận không khớp danh sách thửa' + (f' – thửa có trong số BN mà không có trong danh sách: {", ".join(extra)}' if extra else '')
                                 + (f' – thửa trong danh sách mà số BN không có: {", ".join(lack)}' if lack else ''))
+
+    # Ngày thông báo (05/12): ngày / tháng / năm → dd/mm/yyyy (ô CSV ghi dạng ="…" nên Excel không đổi thành ngày kiểu Mỹ)
+    ntb = nfc(x.get('ngayThongBao'))
+    if ntb:
+        m = re.fullmatch(r'(\d{1,2})\s*[/.\-]\s*(\d{1,2})\s*[/.\-]\s*(\d{4})', ntb)
+        if m and 1 <= int(m.group(1)) <= 31 and 1 <= int(m.group(2)) <= 12:
+            x['ngayThongBao'] = f'{int(m.group(1)):02d}/{int(m.group(2)):02d}/{m.group(3)}'
+        else:
+            warn.append(f'Ngày thông báo “{ntb}” không đúng dạng ngày/tháng/năm (vd. 14/11/2026)')
 
     # chủ sử dụng
     chu = x.get('chu') or []

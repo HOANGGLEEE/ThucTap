@@ -162,6 +162,7 @@ def scan_folder(folder):
         it = {
             'tb': tb_id,
             'soBienNhan': prefix + '-'.join(pairs),
+            'ngayThongBao': '',  # 05/12: ngày ghi trên TBXN (“…, ngày dd tháng mm năm yyyy”) – dd/mm/yyyy
             'diaChiTaiSan': '',
             'nguoiNop': {'hoTen': '', 'soGiayTo': '', 'diaChi': ''},
             'chu': [{'hoTen': '', 'namSinh': '', 'gioiTinh': '', 'loaiGiayTo': 'Căn cước công dân',

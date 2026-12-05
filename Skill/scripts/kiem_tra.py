@@ -494,6 +494,20 @@ def kiem_tb(tb, x, P):
                           + (f' – danh sách có mà Số biên nhận không có: {liet_ke(thieu_)}' if thieu_ else '')
                           + ('' if du or thieu_ else ' – có tờ.thửa lặp'))
 
+    # --- Ngày thông báo (05/12 – cột “Ngày thông báo” của file bàn giao app VBDLIS Tự Động) ---
+    ntb = s(x.get('ngayThongBao'))
+    if ntb:
+        m = re.fullmatch(r'(\d{2})/(\d{2})/(\d{4})', ntb)
+        if not (m and 1 <= int(m.group(1)) <= 31 and 1 <= int(m.group(2)) <= 12 and 2000 <= int(m.group(3)) <= 2100):
+            P.loi(tb, f'Ngày thông báo “{ntb}” phải dạng ngày/tháng/năm, vd. 14/11/2026')
+        else:
+            try:
+                d = datetime.date(int(m.group(3)), int(m.group(2)), int(m.group(1)))
+                if d > datetime.date.today():
+                    P.canh(tb, f'Ngày thông báo {ntb} sau hôm nay – đọc lại trên TBXN')
+            except ValueError:
+                P.loi(tb, f'Ngày thông báo “{ntb}” không có thật (ngày / tháng sai) – đọc lại trên TBXN')
+
     # --- chủ sử dụng ---
     chu_raw = x.get('chu')
     chu = ds_dict(chu_raw)
@@ -777,6 +791,7 @@ def run(data, nguon=None, ghi_file=True, in_ra=True):
     P = Phieu()
     LAST_PHIEU = P  # gop_du_lieu.py lấy LỖI / CẢNH BÁO từng TB ghi vào cột “Cần xem” của du-lieu.csv
     eff, stat = doc_data(data, P)
+    thieu_ntb = []
     for tb in sorted(eff, key=tb_key):
         x = eff[tb]
         chua = tb in stat['chua_gop']
@@ -788,6 +803,11 @@ def run(data, nguon=None, ghi_file=True, in_ra=True):
             P.loi(tb, f'chưa có trong {OUT} (tiện ích chưa thấy TB này) – chạy gop_du_lieu.py; nếu đã cố ý bỏ TB này '
                       f'thì xóa / đổi tên file lẻ')
         kiem_tb(tb, x, P)
+        if isinstance(x, dict) and not s(x.get('ngayThongBao')):
+            thieu_ntb.append(tb)
+    if thieu_ntb:  # một dòng cho cả đợt (không đưa vào cột Cần xem từng TB)
+        P.canh('', f'{len(thieu_ntb)} TB chưa có Ngày thông báo (ngày ghi trên TBXN) – file bàn giao của app để trống ô này: '
+                   f'{liet_ke(thieu_ntb, 20)}')
     kiem_cheo(eff, P)
     n_dir = kiem_nguon(os.path.abspath(nguon), eff, P) if nguon else None
 

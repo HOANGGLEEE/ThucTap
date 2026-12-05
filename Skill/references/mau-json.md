@@ -1,6 +1,6 @@
 # Mẫu dữ liệu TB cho tiện ích “VBDLIS Điền Nhanh”
 
-Tiện ích tự đọc `…/vbdlis-dien-nhanh/data/du-lieu.json`, nhưng skill ghi ra `C:\Users\Hoang\Downloads\data` (người dùng
+Tiện ích tự đọc `…/vbdlis-dien-nhanh/data/du-lieu.json`, nhưng skill ghi ra `D:\data` (từ 03/12) (người dùng
 nạp bằng “Mở file…”). du-lieu.json là một **danh sách** các TB. Mỗi TB là một hồ sơ trên VBDLIS
 (bước Tiếp nhận hồ sơ + bước Nhập đơn đăng ký). File lẻ `TB_<số>.json` chứa **một** TB (cùng cấu trúc).
 
@@ -10,6 +10,7 @@ nạp bằng “Mở file…”). du-lieu.json là một **danh sách** các TB.
 {
   "tb": "1234",
   "soBienNhan": "KH 2959.07777.241.15-241.26-250.17",
+  "ngayThongBao": "14/11/2026",
   "diaChiTaiSan": "TDP Lý Nhân, phường Việt Yên, TP Bắc Ninh",
   "nguoiNop": {
     "hoTen": "NGUYỄN VĂN A",
@@ -43,6 +44,7 @@ nạp bằng “Mở file…”). du-lieu.json là một **danh sách** các TB.
 |---|---|---|
 | `tb` | tên thư mục `TB 1234`, đối chiếu số trên TBXN “Số: …/TB” | chuỗi: `"1234"` |
 | `soBienNhan` | tên file PDF (bỏ `.TBXN.pdf`) | `KH 2959.07777.<tờ>.<thửa>-<tờ>.<thửa>…`, đúng thứ tự STT trên danh sách thửa TBXN. Thư mục có 2 cặp PDF cùng nội dung (tên bị chia vì quá dài) → nối **tất cả** tờ.thửa thành một chuỗi |
+| `ngayThongBao` | TBXN trang đầu: dòng “<nơi>, ngày … tháng … năm …” cùng hàng “Số: …/TB-ĐKĐĐ” (có khi viết tay) | `dd/mm/yyyy`, vd. `"14/11/2026"`. Đọc không chắc → `""` + ghi chú. App VBDLIS Tự Động dùng cho cột “Ngày thông báo” của file bàn giao (05/12) |
 | `diaChiTaiSan` | TBXN mục 1c (địa chỉ người sử dụng đất – quy ước dùng cho mọi ô địa chỉ) | vd. `TDP Lý Nhân, phường Việt Yên, TP Bắc Ninh` (giữ cách viết của TBXN) |
 | `nguoiNop.hoTen`, `.soGiayTo` | chủ thứ nhất (người đứng tên TBXN) | đúng như `chu[0]` (tên theo thẻ – xem Quy tắc tên) |
 | `nguoiNop.diaChi` | TBXN mục 1c | như `diaChiTaiSan` (quy ước của người dùng: không lấy địa chỉ thường trú trên CCCD) |

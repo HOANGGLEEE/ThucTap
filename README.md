@@ -273,7 +273,7 @@ Bản 1.11.3–1.16.0 **chưa commit** (1.11.2 đã commit `aca5f78`). Đã th�
 - `scripts/kiem_tra.py` (**ý 11, 22/11**): “phiếu kiểm tra dữ liệu” – LỖI / CẢNH BÁO / GHI CHÚ theo TB, ghi `data/phieu-kiem-tra.txt`, che số giấy tờ. Kiểm: JSON và ô bắt buộc, `du-lieu.json` = `TB_*.json`, Số biên nhận đúng thứ tự thửa, tên file PDF ↔ thửa, đủ TBXN + DDK, quy tắc CCCD ↔ năm sinh / giới tính, một số giấy tờ hai tên, thửa / TB trùng, diện tích, mục đích, quy tắc tên theo CCCD (đọc từ ghi chú), ghi chú còn việc dở. `python kiem_tra.py <data> [<thư mục scan>]`.
 - Việc có thể làm thêm cho phiếu (trợ lý kiểm tra đề xuất): che số giấy tờ viết có dấu cách / chấm; báo khi chạy thiếu thư mục scan; lưu và so tổng số thửa của TBXN; danh sách mã mục đích hợp lệ; bắt ký tự lạ trong tên.
 - Đóng gói: `tao-du-lieu-vbdlis.skill` (zip, mọi mục nằm dưới `tao-du-lieu-vbdlis/`). **Không** được chứa dữ liệu thật.
-- 22/11 (phiên khác): SKILL.md bước 3 “Ai là chủ” + `references/mau-json.md` thêm quy tắc chủ = người có thẻ trong DDK (xem mục 2, quy tắc 9). Bản sao skill nằm ở thư mục `Skill/` của repo (chưa commit; file `Skill/tao-du-lieu-vbdlis.skill` cũ hơn SKILL.md – gói chuyển tài khoản có bản `.skill` đóng lại mới). Bản dùng thật: `C:\Users\Hoang\.claude\skills\tao-du-lieu-vbdlis`.
+- 22/11 (phiên khác): SKILL.md bước 3 “Ai là chủ” + `references/mau-json.md` thêm quy tắc chủ = người có thẻ trong DDK (xem mục 2, quy tắc 9). Bản sao skill nằm ở thư mục `Skill/` của repo (có trong git; từ 05/12 mỗi lần sửa skill Claude chép lại vào `Skill/` và đóng gói lại `Skill/tao-du-lieu-vbdlis.skill` – file `.skill` không lên git). Bản dùng thật: `C:\Users\Hoang\.claude\skills\tao-du-lieu-vbdlis`.
 
 ---
 

@@ -42,14 +42,19 @@ Cấu trúc JSON và nguồn của từng trường: đọc `references/mau-json
   “1891-1”, “1891-2” – người dùng đã báo đó là sai. Chỉ khi 2 cặp có nội dung TBXN khác nhau mới là 2 hồ sơ.
 - Các file JSON TB lẻ (do người dùng hoặc công cụ khác làm) để trong thư mục `data` → chỉ cần gộp (bước 4).
 
-**Thư mục data ra (người dùng chốt 23/11)**: `C:\Users\Hoang\Downloads\data` – ở ngoài thư mục tiện ích. Không ghi vào
+**Thư mục data ra (người dùng chốt 03/12, thay `Downloads\data` của 23/11 – “từ giờ làm data đầu vào D:\data”)**: `D:\data` – ở ngoài thư mục tiện ích. Không ghi vào
 `vbdlis-dien-nhanh\data` (chỉ chép đè vào đó khi người dùng bảo rõ). Người dùng hay tự chuyển / xoá thư mục này giữa các
 lần làm → chưa có thì tạo lại; có TB cũ của đợt trước thì hỏi giữ hay xoá trước khi gộp.
 
 **Chỉ giao CSV (người dùng chốt 25/11: “không cần json nữa”)**: làm việc (khung, TB_<số>.json, gộp, phiếu) trong một thư
-mục làm việc ở thư mục nháp; mỗi đợt giao cho người dùng **một thư mục** trong `Downloads\data` chỉ có **`du-lieu.csv`**
+mục làm việc ở thư mục nháp; mỗi đợt giao cho người dùng **một thư mục** trong `D:\data` chỉ có **`du-lieu.csv`**
 (+ `phieu-kiem-tra.txt`), cả đợt một file tổng (không tách theo TDP). Không chép TB_*.json / du-lieu.json sang đó. Nạp:
 bảng điền → Dữ liệu → “Mở file…” → du-lieu.csv.
+
+**Tên thư mục đợt LUÔN có ngày (người dùng chốt 03/12: “đặt tên xong thêm ngày nữa”)**: `D:\data\<tên đợt> (<dd.mm>)\`,
+ngày = ngày làm ra dữ liệu, dạng `(03.12)`. Tên đợt lấy theo thôn / TDP / dải số TB, ví dụ `Mỏ Thổ 3190-3230 (27.11)`,
+`TB 2198 (03.12)`, `Bắc Lũng - Trung Lan (03.12)`. Không bao giờ giao thư mục không có ngày (kiểu `TB 2198`). Cùng tên + cùng
+ngày đã có → hỏi ghi đè hay thêm `-2`.
 
 ## Quy trình
 
@@ -88,7 +93,10 @@ không để trong thư mục của người dùng.
 
 Cần đọc:
 - **TBXN trang đầu**: số TB (khớp tên thư mục), họ tên người được xác nhận, **mục 1c – địa chỉ người sử dụng đất**
-  (theo quy ước của người dùng, địa chỉ này dùng cho mọi ô địa chỉ), tổng số thửa.
+  (theo quy ước của người dùng, địa chỉ này dùng cho mọi ô địa chỉ), tổng số thửa, và **ngày thông báo** (05/12): dòng
+  “<nơi>, ngày … tháng … năm …” cùng hàng với “Số: …/TB-ĐKĐĐ”, phía trên tên “THÔNG BÁO”. Ngày có khi **viết tay**
+  (vd. đợt Lý Nhân) → phóng to vùng đó, vd. `--trang 1 --cat 0.40,0.03,0.98,0.12 --scale 4`. Đọc không chắc số ngày /
+  tháng → để trống, ghi `ghiChu` “Ngày thông báo viết tay mờ – để trống”, không đoán.
 - **Danh sách thửa kèm TBXN**: STT, thửa, tờ (mã 2 cấp), diện tích, mục đích, thời hạn, nguồn gốc. Số dòng phải bằng
   tổng số thửa và các cặp tờ.thửa phải trùng tên file / khung; lệch thì sắp lại theo STT của TBXN và báo người dùng.
 - **DDK**: trang đơn (họ tên, năm sinh, người dùng chung – xem cả Mẫu 15a nếu có), **ảnh thẻ CCCD** – đếm có bao nhiêu
@@ -137,10 +145,15 @@ Không khớp với năm sinh / giới tính đọc trên thẻ → đã đọc 
     - Khi đọc hồ sơ cứ ghi chủ CMND như thường (loại `Chứng minh nhân dân`, số 9 chữ số hoặc để trống nếu mờ) –
       gop_du_lieu.py tự áp dụng quy tắc này và ghi ghiChu; kiem_tra.py không kiểm quy tắc mã với số thay này.
 - Chủ **chỉ cần Năm sinh** (không cần Ngày sinh, Ngày cấp, Ngày hết hạn).
+- **`ngayThongBao` (người dùng 05/12)**: ngày ghi trên TBXN, dạng `dd/mm/yyyy` (vd. `"14/11/2026"`). App VBDLIS Tự Động lấy
+  ô này cho cột “Ngày thông báo” của file bàn giao (“… - danh sách bàn giao kê khai <ngày>-<tháng>.xlsx”) – file TBXN Việt
+  Yên là ảnh quét nên app không tự đọc được. gop_du_lieu.py ghi cột **Ngày thông báo** trong du-lieu.csv (hàng Người nộp,
+  dạng `="14/11/2026"` để Excel không đổi thành ngày kiểu Mỹ); phiếu kiểm tra báo ngày sai dạng / sau hôm nay và một dòng
+  tổng các TB chưa có ngày.
 - **Đất ở (người dùng chốt 23/11)**: mục đích `ONT`, `ONT+CLN` (hay `CLN+ONT`) → ghi **`ODT`** (phường = đô thị);
   thửa đó thời hạn **`Lâu dài`**, nguồn gốc **`Công nhận QSDĐ như giao đất có thu tiền sử dụng đất`**. gop_du_lieu.py
   tự đổi nếu lỡ ghi ONT / để mặc định nông nghiệp; tiện ích cũng tự đổi khi điền.
-- **Thư mục data (người dùng chốt 23/11)**: ghi mọi file ra `C:\Users\Hoang\Downloads\data` (ngoài thư mục
+- **Thư mục data (người dùng chốt 03/12)**: ghi mọi file ra `D:\data` (ngoài thư mục
   tiện ích), không ghi vào `vbdlis-dien-nhanh\data`. Báo người dùng nạp **du-lieu.csv** bằng bảng điền → Dữ liệu →
   “Mở file CSV…” (xem trước rồi “Nạp”; file luôn đúng). Tiện ích không nạp JSON nữa.
 - **Không ghi chú chuyện “thư mục có N cặp PDF cùng nội dung”** (người dùng bảo xoá – người nhập không cần biết).
@@ -176,6 +189,8 @@ thì file lẻ thắng). File đang mở trong Excel → script báo, chưa đ�
 lại. Người dùng lỡ lưu thành .xlsx → script báo, nhờ lưu lại kiểu CSV. `--nguon` (không bắt buộc)
 để phiếu đối chiếu cả tên file PDF trong các thư mục `TB xxxx`.
 
+Ngày thông báo `14-11-2026`, `14.11.2026`, `14/11/2026` đều được đổi về `14/11/2026`; dạng khác → cảnh báo.
+
 Script đọc **mọi** `*.json` trong data (trừ du-lieu.json) và gộp vào du-lieu.json đang có (TB trùng số: file sửa sau
 cùng thắng; TB chỉ có trong du-lieu.json được giữ). Nó tự sửa lỗi JSON nhỏ, chuẩn hóa diện tích / mã mục đích / họ tên,
 điền mặc định (thời hạn, nguồn gốc, giấy tờ, người nộp = chủ thứ nhất, địa chỉ trống = địa chỉ thửa), dựng Số biên nhận
@@ -195,7 +210,8 @@ python scripts/kiem_tra.py "<thư mục data>" ["<thư mục nguồn chứa các
 Chỉ đọc, không sửa dữ liệu (gop_du_lieu.py đã tự chạy sau khi ghi; chạy riêng để kiểm lại sau khi sửa tay hoặc để
 đối chiếu nguồn). In phiếu chia **LỖI / CẢNH BÁO / GHI CHÚ** theo số TB, ghi ra `<data>/phieu-kiem-tra.txt` (số giấy tờ
 đã che), mã thoát 1 khi còn LỖI. Nó kiểm: JSON hợp lệ + trường bắt buộc; du-lieu.json khớp từng `TB_*.json`; TB trùng
-số; Số biên nhận = `KH 2959.07777.` + các tờ.thửa đúng danh sách và thứ tự thửa; có nguồn: tờ.thửa trong tên PDF từng
+số; Số biên nhận = `KH 2959.07777.` + các tờ.thửa đúng danh sách và thứ tự thửa; Ngày thông báo đúng dạng `dd/mm/yyyy`
+(thiếu → một dòng CẢNH BÁO chung cho cả đợt); có nguồn: tờ.thửa trong tên PDF từng
 thư mục `TB xxxx` (thiếu / thừa / thứ tự), đủ TBXN + DDK, thư mục chưa có JSON, JSON không có thư mục; quy tắc mã CCCD so
 với năm sinh / giới tính (CMND 9 số được chấp nhận), một số giấy tờ mà nhiều tên; cùng tờ/thửa ở 2 TB, TB trùng toàn
 bộ; diện tích dấu chấm; thiếu mục đích; quy tắc tên (ghi chú nói thẻ ghi tên khác tên đang nhập); ghi chú còn “kiểm tra
@@ -211,11 +227,11 @@ lại / cần hỏi lại…”; khung chưa điền; liệt kê mọi `ghiChu`.
 ### 6. Báo người dùng
 
 - Kết quả chính trước: “Đã thêm TB 1896, 1897 vào du-lieu.json và du-lieu.csv (tổng N TB)”.
-- Mỗi TB một dòng: chủ, số thửa, Số biên nhận (rút gọn nếu dài).
+- Mỗi TB một dòng: chủ, số thửa, Số biên nhận (rút gọn nếu dài), ngày thông báo.
 - Mục **Cần anh/chị xem**: danh sách TB có LỖI / CẢNH BÁO trong phiếu kiểm tra (số TB + vấn đề ngắn), cộng những điều
   đọc không chắc: số / tên khó đọc, tên thẻ khác TBXN, thửa thiếu diện tích, tờ đơn khác tờ TBXN, tên sửa tay…
-- Nhắc cách nạp: data nằm ở `Downloads\data` (ngoài tiện ích) nên tiện ích **không tự đọc** → mở
-  `Downloads\data\du-lieu.csv` bằng Excel soát cột **Cần xem** (sửa nếu cần, lưu giữ kiểu CSV), rồi mở bảng điền (Alt+Q) →
+- Nhắc cách nạp: data nằm ở `D:\data` (ngoài tiện ích) nên tiện ích **không tự đọc** → mở
+  `D:\data\du-lieu.csv` bằng Excel soát cột **Cần xem** (sửa nếu cần, lưu giữ kiểu CSV), rồi mở bảng điền (Alt+Q) →
   Dữ liệu → **“Mở file CSV…”** (hoặc kéo thả) chọn `du-lieu.csv` → xem trước → **“Nạp”**. **File luôn đúng**: TB có trong file
   được lấy đúng theo file; nạp lại không mất tiến độ. Không cần tải lại tiện ích. Tiện ích **không nạp JSON** nữa – đừng
   bảo người dùng nạp du-lieu.json hay TB_*.json.
@@ -245,7 +261,7 @@ còn thiếu gì (diện tích, mục đích, số giấy tờ…) để ngườ
 Người dùng chốt 02/12 “giờ làm giống Việt Yên rồi”: hồ sơ Bắc Lũng gửi dạng thư mục `TB <số>` (tên file mẫu 25.10 với mã
 xã **07498**: `KH 2959.07498.<tờ>.<thửa>-….TBXN.pdf` / `.DDK.pdf`) → làm **y hệt các bước Việt Yên** ở trên (khung_tb.py →
 đọc TBXN + đơn + thẻ CCCD, mọi quy ước tên theo thẻ, chủ = người có thẻ, luật CMND… → gop_du_lieu.py → phiếu → giao
-`du-lieu.csv` + phiếu ở `Downloads\data\Bắc Lũng - <tên đợt> (<dd.mm>)\`). Khác Việt Yên – script **tự làm** khi thấy mã
+`du-lieu.csv` + phiếu ở `D:\data\Bắc Lũng - <tên đợt> (<dd.mm>)\`). Khác Việt Yên – script **tự làm** khi thấy mã
 07498 (trong tên file / Số biên nhận) hoặc Phường/Xã ghi Bắc Lũng, không sửa tay:
 - Số biên nhận `KH 2959.07498.<tờ>.<thửa>-…` (đúng mẫu tiện ích 1.22.8 tự gõ ở bước 1); kiem_tra.py kiểm theo mẫu này.
 - Phường/Xã “Xã Bắc Lũng (xã Yên Sơn - huyện Lục Nam cũ)”, Quy trình `XA_KH2959`, Giấy tờ “Đơn đăng ký+GT”.
@@ -256,6 +272,7 @@ xã **07498**: `KH 2959.07498.<tờ>.<thửa>-….TBXN.pdf` / `.DDK.pdf`) → l�
   Việt Yên) – nạp khi ô “Xã/Phường” là Xã Bắc Lũng.
 - Brief cho agent đọc hồ sơ như Việt Yên; nhắc thêm: địa chỉ theo mục 1c TBXN (thôn …, xã Bắc Lũng) – tiện ích nhận dữ
   liệu Bắc Lũng nhờ cột Phường/Xã + Số biên nhận 07498.
+- Ngày thông báo cũng ghi như Việt Yên (TBXN Bắc Lũng có lớp chữ – app tự đọc được, nhưng ghi sẵn thì app lấy ô này trước).
 
 ### Cách cũ (01/12): Excel “BIEU 01” → du-lieu.csv – chỉ khi người dùng gửi Excel
 
@@ -271,7 +288,7 @@ python -I scripts/bac_lung_csv.py --excel "<file.xlsx>" [--sheet "<tên sheet>"]
 - Chạy **có `-I`** (khác các script Việt Yên ở trên – script này chỉ cần openpyxl ở site-packages hệ thống; Excel từ
   Downloads là dữ liệu ngoài), dùng đường dẫn đầy đủ của script. Không có `--sheet`: script tự lấy sheet **duy nhất** có
   tiêu đề BIEU 01; nhiều sheet → nó báo tên các sheet, hỏi người dùng sheet nào rồi chạy lại với `--sheet`.
-- Mặc định ghi `Downloads\data\Bắc Lũng - <tên sheet> (<dd.mm>)\` gồm `du-lieu.csv` + `phieu-kiem-tra.txt` (du-lieu.csv cũ
+- Mặc định ghi `D:\data\Bắc Lũng - <tên sheet> (<dd.mm>)\` gồm `du-lieu.csv` + `phieu-kiem-tra.txt` (du-lieu.csv cũ
   khác bản mới → giữ `du-lieu.csv.bak`). Không làm JSON; **không chạy gop_du_lieu.py / kiem_tra.py** trên thư mục này
   (luật Việt Yên: tự dựng Số biên nhận KH 2959…, viết hoa tên… – sai cho Bắc Lũng).
 - `--buoc4` (mặc định tắt; bật khi người dùng nói hồ sơ các TB **đã có trên VBDLIS / đang ở bước 4**): CSV thêm cột “Tiến độ”
@@ -287,8 +304,8 @@ python -I scripts/bac_lung_csv.py --excel "<file.xlsx>" [--sheet "<tên sheet>"]
   số hồ sơ thì giữ); (3) người nhiều file DDK → **đọc bảng “DANH SÁCH CÁC THỬA ĐẤT” trong từng đơn** (trang 2–4, có khi xoay) rồi tách hồ sơ theo đơn – thường khớp
   dãy Số TB liên tiếp; mã TB của hồ sơ = Số TB của thửa đầu (nhỏ nhất); 2 đơn chồng thửa → chia theo dãy Số TB, gắn đơn có đủ dãy đó; đơn ghi thêm thửa không
   có thông báo → không nhập, ghi Cần xem; thư mục không có DDK → ghi “thiếu đơn” (không tìm ở thư mục khác); trùng tên khác CCCD giữa các thư mục → Cần xem;
-  (4) thư mục `dinh-file\TB <số> - <họ tên> (<n> thửa)` – CHÉP + đổi tên `CHUACOGIAY_07498_<tờ>_<thửa>-TB_signed.pdf`, `…_<tờ thửa đầu>-don_signed.pdf` (tiện ích
-  chỉ nhận tên này; file gốc giữ nguyên). Ra `Downloads\data\Bắc Lũng - <tên> (<dd.mm>)\` (du-lieu.csv + phieu-kiem-tra.txt + dinh-file).
+  (4) thư mục `dinh-file\TB <số> - <họ tên> (<n> thửa)` – CHÉP + đổi tên `CHUACOGIAY_07498_<tờ>_<thửa>-TB_signed.pdf`, `…_<tờ thửa đầu>-don_signed.pdf`, giấy tờ CCCD là file riêng → `…_<tờ thửa đầu>-GT_signed.pdf` (1.22.24) (tiện ích
+  chỉ nhận tên này; file gốc giữ nguyên). Ra `D:\data\Bắc Lũng - <tên> (<dd.mm>)\` (du-lieu.csv + phieu-kiem-tra.txt + dinh-file).
 - Luật đổi (bản đã chạy đúng 01/12, người dùng chốt – script làm hết, không sửa tay):
   - mỗi chủ (số CCCD) = một hồ sơ; mã TB = Số TB của thửa đầu tiên của chủ đó; Ghi chú ghi Số TB từng thửa;
   - hàng Người nộp + Chủ 1 = người đó (năm sinh, giới tính suy từ số CCCD; Căn cước công dân; Cục Cảnh sát Quản lý hành

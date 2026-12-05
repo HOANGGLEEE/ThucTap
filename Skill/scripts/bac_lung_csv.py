@@ -21,7 +21,7 @@ Cách đổi (đúng như bản đã chạy 01/12, sheet “Em Huyền”):
   “Tiến độ” ngay sau cột “Dòng” (đúng thứ tự cột tiện ích tự xuất), hàng Người nộp mọi TB ghi “◐ Bước 4 – hồ sơ đã có trên
   VBDLIS”, hàng Chủ / Thửa để trống; phiếu kiểm tra ghi rõ – tiện ích không tiếp nhận lại các TB này.
 Ghi <out>/du-lieu.csv (UTF-16 + Tab + CRLF, ô số dạng ="…" – như nút “⬇ Xuất CSV” của tiện ích; file cũ khác → .bak) và
-<out>/phieu-kiem-tra.txt. Mặc định <out> = <thư mục người dùng>\\Downloads\\data\\Bắc Lũng - <tên sheet> (<dd.mm>).
+<out>/phieu-kiem-tra.txt. Mặc định <out> = D:\\data\\Bắc Lũng - <tên sheet> (<dd.mm>).
 Màn hình chỉ in số đếm, số TB, số dòng Excel – không in họ tên, CCCD, địa chỉ.
 Mã thoát: 0 xong; 1 dữ liệu lỗi (chưa ghi gì); 2 sai tham số / không mở được file.
 """
@@ -401,7 +401,7 @@ def ghi(out_dir, bang, phieu):
 
 def thu_muc_mac_dinh(sheet):
     ten = re.sub(r'[<>:"/\\|?*]+', '_', sheet).strip(' .') or 'sheet'
-    return os.path.join(os.path.expanduser('~'), 'Downloads', 'data',
+    return os.path.join('D:\\', 'data',
                         f'Bắc Lũng - {ten} ({datetime.date.today():%d.%m})')
 
 
@@ -414,7 +414,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description='Đổi Excel BIEU 01 xã Bắc Lũng → du-lieu.csv cho tiện ích VBDLIS Điền Nhanh.')
     ap.add_argument('--excel', required=True, help='file Excel BIEU 01 (.xlsx)')
     ap.add_argument('--sheet', help='tên sheet (bỏ trống: tự lấy sheet duy nhất có tiêu đề BIEU 01)')
-    ap.add_argument('--out', help='thư mục ghi (mặc định Downloads\\data\\Bắc Lũng - <tên sheet> (<dd.mm>))')
+    ap.add_argument('--out', help='thư mục ghi (mặc định D:\\data\\Bắc Lũng - <tên sheet> (<dd.mm>))')
     ap.add_argument('--buoc4', action='store_true',
                     help='hồ sơ mọi TB đã có trên VBDLIS (đang ở bước 4): thêm cột “Tiến độ” sau “Dòng”, hàng Người nộp ghi '
                          f'“{TIEN_DO_B4}” – tiện ích không tiếp nhận lại (mặc định tắt: file như cũ)')

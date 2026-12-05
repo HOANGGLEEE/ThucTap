@@ -10,5 +10,3 @@ TB */
 *.skill
 # Cấu hình riêng trên máy (tài khoản chuyển tiếp) – KHÔNG đưa lên git
 vbdlis-dien-nhanh/cau-hinh.local.json
-# App VBDLIS Tự Động – chỉ để trên máy, không đưa lên git (bạn xoá khỏi GitHub 03/12)
-vbdlis-app/

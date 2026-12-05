@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VBDLIS Tự Động</title>
+<link rel="icon" href="icon.ico" sizes="any">
+<link rel="icon" href="icon-256.png" type="image/png" sizes="256x256">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<!-- biểu tượng nét 16 × 16 dùng chung -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-chay" viewBox="0 0 16 16"><path d="M4.5 2.8v10.4L13 8z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-tam" viewBox="0 0 16 16"><path d="M5.5 3.5v9M10.5 3.5v9" stroke-width="2"/></symbol>
+  <symbol id="i-dung" viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" rx="1.2" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-file" viewBox="0 0 16 16"><path d="M4 2h5l3 3v9H4zM9 2v3h3M6 8.5h4M6 11h4"/></symbol>
+  <symbol id="i-thumuc" viewBox="0 0 16 16"><path d="M1.8 12.8V3.6h4.4l1.5 1.7h6.5v7.5z"/></symbol>
+  <symbol id="i-nap" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.6-3.7M13.2 2.2v2.6h-2.6"/></symbol>
+  <symbol id="i-cuaso" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M2 6h12"/></symbol>
+  <symbol id="i-xep" viewBox="0 0 16 16"><path d="M2.5 2.5h4.6v4.6H2.5zM8.9 2.5h4.6v4.6H8.9zM2.5 8.9h4.6v4.6H2.5zM8.9 8.9h4.6v4.6H8.9z"/></symbol>
+  <symbol id="i-khoa" viewBox="0 0 16 16"><rect x="3" y="7" width="10" height="6.5" rx="1.2"/><path d="M5.2 7V5a2.8 2.8 0 0 1 5.6 0v2"/></symbol>
+  <symbol id="i-tim" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.2"/><path d="m10.2 10.2 3.3 3.3"/></symbol>
+  <symbol id="i-xuat" viewBox="0 0 16 16"><path d="M8 2v7.5M5 6.8l3 3 3-3M2.8 11v2.6h10.4V11"/></symbol>
+  <symbol id="i-cham3" viewBox="0 0 16 16"><g fill="currentColor" stroke="none"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></g></symbol>
+  <symbol id="i-dong" viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></symbol>
+  <symbol id="i-tich" viewBox="0 0 16 16"><path d="m3.5 8.4 3 3 6-6.6" stroke-width="2"/></symbol>
+  <symbol id="i-canh" viewBox="0 0 16 16"><path d="M8 2.2 14.4 13.4H1.6zM8 6.5v3.2M8 11.4v.3"/></symbol>
+  <symbol id="i-trong" viewBox="0 0 16 16"></symbol>
+  <symbol id="i-lai" viewBox="0 0 16 16"><path d="M3 8a5 5 0 1 0 1.6-3.7M2.8 2.2v2.6h2.6"/></symbol>
+  <symbol id="i-xuong" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></symbol>
+  <symbol id="i-chep" viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.3"/><path d="M10.5 3.2V2.5h-8v8h.7"/></symbol>
+  <symbol id="i-anh" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1.3"/><path d="m2.5 11.5 3.3-3.6 2.4 2.4 1.9-1.9 3.4 3.3"/><circle cx="10.8" cy="5.8" r=".9"/></symbol>
+</svg>
+
+<header class="dau">
+  <div class="hieu"><img src="icon-256.png" alt="" width="28" height="28"><b>VBDLIS Tự Động</b><button type="button" id="nhanBan" class="nhan-ban" hidden></button></div>
+  <div id="chonDonVi" class="doan" role="group" aria-label="Xã / Phường" title="Mỗi Xã/Phường có dữ liệu, tài khoản, tiến độ và cửa sổ Chrome riêng"></div>
+  <nav class="tab" id="tabs" role="tablist" aria-label="Các trang">
+    <button data-tab="tong" role="tab" aria-selected="true">Điều khiển</button>
+    <button data-tab="dulieu" role="tab" aria-selected="false">Dữ liệu <span id="demKt" class="dem" hidden></span></button>
+    <button data-tab="nhatky" role="tab" aria-selected="false">Nhật ký <span id="demLoi" class="dem" hidden></span></button>
+    <button data-tab="caidat" role="tab" aria-selected="false">Cài đặt</button>
+  </nav>
+  <span id="nhanCheDo" class="che-do"></span>
+  <span id="ketNoi" class="ket-noi" role="status">đang nối…</span>
+</header>
+
+<div class="than">
+  <!-- ========== bàn điều khiển: ba bước ========== -->
+  <aside class="ban" aria-label="Bàn điều khiển">
+    <section class="buoc" id="buoc1">
+      <h2><i class="so">1</i>Dữ liệu<span id="dem1" class="phu"></span></h2>
+      <!-- [app] 04.12-20: thẻ “Đợt đang làm” – to, rõ; bấm vào là mở hộp Chọn thư mục đợt (các đợt có sẵn + hộp chọn của Windows) -->
+      <button class="the-dot" id="nutChonDot" type="button">
+        <svg class="the-dot-ico" aria-hidden="true"><use href="#i-thumuc"/></svg>
+        <span class="the-dot-chu"><small id="nhanDot">Đợt đang làm</small><b id="tenDot">Chưa chọn thư mục đợt</b><span id="moTaDot"></span></span>
+        <span class="the-dot-nut" id="chuDoiDot">Chọn thư mục đợt…</span>
+      </button>
+      <p class="nho can" id="dotKhoa" hidden>Đang chạy – bấm “Dừng an toàn” rồi mới đổi đợt.</p>
+      <div class="hang">
+        <button class="nut" id="nutNapLai" title="Đọc lại file và thư mục TB (vừa thêm file quét thì bấm nút này)"><svg><use href="#i-nap"/></svg>Nạp lại</button>
+        <button class="nut" id="nutMoDot" title="Mở thư mục đợt đang làm trong File Explorer"><svg><use href="#i-thumuc"/></svg>Mở thư mục</button>
+      </div>
+      <details class="rieng"><summary>Chọn riêng file dữ liệu / thư mục TB</summary>
+        <div class="nguon" id="dongFile"><svg><use href="#i-file"/></svg><span id="fileDuLieu"></span><button class="nut chu" id="nutChonFile">Chọn file</button></div>
+        <div class="nguon" id="dongThuMuc"><svg><use href="#i-thumuc"/></svg><span id="thuMucFile"></span><button class="nut chu" id="nutChonThuMuc">Chọn thư mục</button></div>
+      </details>
+      <button class="nut chu" id="nutTienDo" hidden title="File tien-do-vbdlis-….json (tiện ích: ☰ Tiến độ → Lưu tiến độ): TB đang dở bên tiện ích làm tiếp ở đây, không làm lại từ đầu">Nạp tiến độ từ tiện ích</button>
+      <button class="nut chu" id="nutKhoiPhuc" title="Đưa trạng thái TB về như một bản sao lưu app tự giữ (10 phút một bản). Tiến độ hiện tại được giữ thành một bản riêng để quay lại">Khôi phục tiến độ từ bản sao lưu</button>
+      <button class="tom-tat" id="tomTatKt" hidden></button>
+    </section>
+
+    <section class="buoc gian" id="buoc2">
+      <h2><i class="so">2</i>Cửa sổ Chrome
+        <span class="tang"><button id="nutBot" aria-label="Bớt một Chrome" title="Bớt một Chrome">−</button><input id="soChrome" type="number" min="1" max="20" aria-label="Số Chrome chạy cùng lúc"><button id="nutThem" aria-label="Thêm một Chrome" title="Thêm một Chrome và mở luôn cửa sổ để đăng nhập">+</button></span></h2>
+      <div id="dsPhien"></div>
+      <div class="hang ba">
+        <button class="nut" id="nutMoLuong" title="Mở Chrome của mọi luồng để đăng nhập"><svg><use href="#i-cuaso"/></svg>Mở tất cả</button>
+        <button class="nut" id="nutKiemPhien" title="Xem lại cửa sổ nào đã đăng nhập"><svg><use href="#i-khoa"/></svg>Kiểm phiên</button>
+        <button class="nut" id="nutXepCuaSo" title="Xếp cửa sổ Chrome các luồng trên màn hình (đủ rộng cho trang VBDLIS; nhiều quá thì xếp so le)"><svg><use href="#i-xep"/></svg>Xếp</button>
+      </div>
+      <p id="goiYRam" class="nho"></p>
+    </section>
+
+    <section class="buoc" id="buoc3">
+      <h2><i class="so">3</i>Chạy</h2>
+      <p id="thieuTk" class="nho can" hidden>Chưa đặt đủ tài khoản chuyên viên và lãnh đạo. <button class="nut chu" data-den="caidat">Mở Cài đặt</button></p>
+      <button class="nut to" id="nutChay"></button>
+      <div class="hang" id="hangDung" hidden>
+        <button class="nut" id="nutTamDung"></button>
+        <button class="nut" id="nutDungAnToan"></button>
+      </div>
+      <p id="dongChon" class="nho"></p>
+      <label class="cong-tac" title="Lưu hồ sơ, Lưu đơn, Cập nhật, Kết ISO, Trả hồ sơ, Thực thi. Đổi được cả lúc đang chạy; tắt lúc app đang hỏi = cho bấm luôn nút đó">
+        <input type="checkbox" id="oXacNhan" role="switch"><i></i><span>Chạy có xác nhận<small>Hỏi tôi trước các nút quan trọng</small></span></label>
+    </section>
+  </aside>
+
+  <main>
+    <div id="nghiTienDo" class="bao do" hidden><svg><use href="#i-canh"/></svg><p></p><button class="nut" id="nutDaKiem">Tôi đã kiểm, cho chạy</button></div>
+    <div id="banMoi" class="bao xanh" hidden><svg><use href="#i-lai"/></svg><p></p><button class="nut" id="nutCapNhat">Cập nhật ngay</button></div>
+    <div id="choBan" hidden></div>
+
+    <div class="vung">
+    <!-- ========== Điều khiển ========== -->
+    <section data-trang="tong" class="trang on" role="tabpanel">
+      <div class="khung doc-so">
+        <div class="cau">
+          <div><h1 id="cauChinh"></h1><p id="cauPhu"></p></div>
+          <div class="so-lon" id="soLon"></div>
+        </div>
+        <div class="vach" id="vachLuot" role="progressbar" aria-label="Tiến độ lượt này" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+        <div id="banDo" aria-hidden="true"></div>
+      </div>
+
+      <div class="khung gian" id="khungBang">
+        <div class="thanh" id="thanhTb">
+          <div id="locTb" class="chu-giai" role="group" aria-label="Lọc theo trạng thái"></div>
+          <label class="tim"><svg><use href="#i-tim"/></svg><input id="timTb" type="search" placeholder="Số TB, số biên nhận" aria-label="Tìm số TB, số biên nhận"></label>
+          <button class="nut" id="nutXuat" title="Ghi file Excel “Bắc Lũng - danh sách bàn giao kê khai ngày-tháng.xlsx” (vd. 5-12) cạnh file dữ liệu: một trang BanGiaoKeKhai trình bày như file mẫu “… 5-12 (trình bày lại)” – mỗi thửa đã nhập lên VBDLIS một dòng (bỏ thửa VBDLIS báo đã tồn tại), có số biên nhận, ngày tiếp nhận, ngày thông báo (đọc từ file TBXN; Việt Yên: cột Ngày thông báo của file dữ liệu), dòng cuối TỔNG CỘNG số hồ sơ – số thửa – tổng diện tích"><svg><use href="#i-xuat"/></svg>Xuất Excel</button>
+        </div>
+        <div class="cuon">
+          <table class="bang" id="bangTb">
+            <thead><tr><th class="o"><input type="checkbox" id="chonHet" aria-label="Chọn mọi TB đang hiện" title="Chọn / bỏ chọn mọi TB đang hiện trong bảng"></th><th class="c-so">Số TB</th><th class="c-sbn">Số biên nhận</th><th class="c-tt">Trạng thái</th><th>Việc đang dở, vấn đề</th><th class="c-l">Luồng</th><th class="c-luc">Lúc</th><th class="c-nut"></th></tr></thead>
+            <tbody></tbody>
+          </table>
+          <div id="trongTb" class="trong" hidden></div>
+        </div>
+      </div>
+
+      <details class="khung nhat" id="nhatDuoi">
+        <summary><svg><use href="#i-xuong"/></svg>Nhật ký<span id="nkCuoi"></span></summary>
+        <div id="dsNk" class="nk" tabindex="0" aria-label="Nhật ký gần đây"></div>
+      </details>
+    </section>
+
+    <!-- ========== Dữ liệu ========== -->
+    <section data-trang="dulieu" class="trang" role="tabpanel">
+      <div class="khung kt">
+        <div class="thanh"><h2>Kiểm tra dữ liệu</h2><div id="locKt" class="chu-giai" role="group" aria-label="Lọc theo mức"></div></div>
+        <div class="cuon" id="dsKt"></div>
+      </div>
+      <div class="khung gian">
+        <div class="thanh"><h2>Dữ liệu từng TB</h2><span class="nho">Bấm một dòng để xem người, thửa đất và file của TB.</span></div>
+        <div class="cuon">
+          <table class="bang" id="bangChiTiet">
+            <thead><tr><th class="c-so">Số TB</th><th class="c-sbn">Số biên nhận</th><th>Người nộp</th><th class="c-n">Chủ</th><th class="c-n">Thửa</th><th class="c-n">File</th><th>Kiểm tra</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========== Nhật ký ========== -->
+    <section data-trang="nhatky" class="trang" role="tabpanel">
+      <div class="khung gian">
+        <div class="thanh">
+          <div class="doan" id="locNk" role="group" aria-label="Loại dòng"><button data-nk="het" aria-pressed="true">Tất cả</button><button data-nk="loi" aria-pressed="false">Cần chú ý</button></div>
+          <label class="tim"><svg><use href="#i-tim"/></svg><input id="timNk" type="search" placeholder="Tìm trong nhật ký" aria-label="Tìm trong nhật ký"></label>
+        </div>
+        <div id="nkDay" class="nk" tabindex="0" aria-label="Nhật ký"></div>
+      </div>
+    </section>
+
+    <!-- ========== Cài đặt ========== -->
+    <section data-trang="caidat" class="trang" role="tabpanel">
+      <form id="formCaiDat" class="khung cai-dat">
+        <h2>Tài khoản <span class="ten-dv"></span></h2>
+        <label><span>Chuyên viên<small>Tên đăng nhập VBDLIS, không phải mật khẩu</small></span><input name="cv" autocomplete="off" spellcheck="false"></label>
+        <label><span>Lãnh đạo<small>Để chuyển hồ sơ sang bước 3</small></span><input name="ld" autocomplete="off" spellcheck="false"></label>
+        <h2>Cách chạy</h2>
+        <label><span>Chế độ</span><select name="cheDo"><option value="that">Thật – trang VBDLIS, bấm thật các nút</option><option value="thu">Thử – trang giả lập trên máy</option></select></label>
+        <label><span>Số lỗi liền nhau thì nghỉ<small>Nghỉ ít phút rồi app tự chạy tiếp</small></span><input name="nguongCauDao" type="number" min="1" max="50"></label>
+        <label><span>Chờ tối đa mỗi bước<small>Tính bằng giây</small></span><input name="choToiDaGiay" type="number" min="10" max="600"></label>
+        <h2>Thông báo Windows</h2>
+        <label><span>Khi app cần bạn và khi hết lượt<small>Captcha, hết phiên, cửa sổ bị đóng…</small></span><select name="baoMay"><option value="1">Bật</option><option value="0">Tắt</option></select></label>
+        <div class="chan-form"><button type="submit" class="nut chinh">Lưu cài đặt</button><button type="button" class="nut" id="nutThuBao">Thử thông báo</button></div>
+      </form>
+      <div class="khung ghi-chu">
+        <p id="soBan"></p>
+        <p><b>Đăng nhập, mật khẩu, captcha: bạn tự làm</b>Làm trong cửa sổ Chrome của từng luồng. App không lưu, không gõ hộ. Gặp captcha hoặc hết phiên, luồng đó dừng chờ bạn rồi tự làm tiếp.</p>
+        <button id="nutThoat" class="nut nguy">Thoát app</button>
+      </div>
+    </section>
+
+    <!-- ngăn chi tiết một TB -->
+    <aside id="ngan" class="ngan" aria-label="Chi tiết TB" hidden></aside>
+    </div>
+  </main>
+</div>
+
+<div id="menu" class="menu" role="menu" hidden></div>
+<div id="toasts" role="status" aria-live="polite"></div>
+<dialog id="hop"><form method="dialog"><h2></h2><p></p><div class="chan-form"><button class="nut" value="khong">Thôi</button><button class="nut chinh" value="co">Được</button></div></form></dialog>
+<!-- [app] 04.12-20 hộp Chọn thư mục đợt -->
+<dialog id="hopDot" aria-labelledby="dotTieuDe"><form method="dialog">
+  <h2 id="dotTieuDe">Chọn thư mục đợt</h2>
+  <p class="dot-goi-y">Bấm vào một đợt là app nạp đợt đó. Mỗi đợt là một thư mục có <b>du-lieu.csv</b> (và <b>dinh-file</b> / các thư mục TB). Tiến độ các TB đã làm vẫn giữ nguyên.</p>
+  <p class="nho can" id="dotKhoa2" hidden>Đang chạy – bấm “Dừng an toàn” rồi mới đổi đợt.</p>
+  <div id="dsDot" class="ds-dot"></div>
+  <div class="chan-form"><button class="nut lon" type="button" id="nutTimDot"><svg><use href="#i-tim"/></svg><span>Tìm thư mục khác trên máy…</span></button><button class="nut lon" value="khong">Đóng</button></div>
+</form></dialog>
+<dialog id="hopSaoLuu" aria-labelledby="slTieuDe"><form method="dialog">
+  <h2 id="slTieuDe">Khôi phục tiến độ từ bản sao lưu</h2>
+  <div class="sl-hien"><span>Bây giờ</span><b id="slHien"></b></div>
+  <div id="dsSaoLuu" class="ds-sao-luu" role="radiogroup" aria-label="Bản sao lưu"></div>
+  <label class="sl-chon"><input type="checkbox" id="slChiTien" checked> Không lùi TB nào – chỉ lấy TB mà bản sao lưu đi xa hơn bây giờ</label>
+  <p id="slTom" class="sl-tom"></p>
+  <div class="chan-form"><button class="nut" value="khong">Thôi</button><button class="nut chinh" id="nutKpLam" value="co" disabled>Khôi phục</button></div>
+</form></dialog>
+<script src="app.js"></script>
+</body>
+</html>

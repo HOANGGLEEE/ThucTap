@@ -110,17 +110,48 @@
     if ($) $(el).on(evs, fn);
     else evs.split(' ').forEach((t) => el.addEventListener(t, fn));
   };
+  // (1.22.18 – trang thật 03/12) mở cửa sổ con (hộ / cá nhân / thửa) thì trang ẨN cửa sổ cha, đóng con mới hiện lại cha
+  const CON = ['blmHo', 'blmCaNhan', 'blmThua'];
   const moCua = (id) => {
+    if (CON.includes(id))
+      ['blmDon', ...CON].forEach((p) => {
+        const el = $id(p);
+        if (p !== id && el && getComputedStyle(el).display !== 'none') {
+          el.style.setProperty('display', 'none', 'important');
+          el.setAttribute('data-an-boi', id);
+        }
+      });
     if (B.openModal) B.openModal(id);
     else $id(id).classList.add('show');
   };
   const dongCua = (id) => {
     if (B.closeModal) B.closeModal(id);
     else $id(id).classList.remove('show');
+    document.querySelectorAll('[data-an-boi="' + id + '"]').forEach((el) => {
+      el.style.removeProperty('display');
+      el.removeAttribute('data-an-boi');
+    });
   };
   const dangMo = (id) => {
     const el = $id(id);
-    return !!el && getComputedStyle(el).display !== 'none';
+    return !!el && (getComputedStyle(el).display !== 'none' || el.hasAttribute('data-an-boi'));
+  };
+  // (1.22.18 – mã trang thật) danh mục Tổ dân phố trong trình duyệt: ?dm=rong → rỗng (chỉ còn “+ Thêm tổ dân phố”) tới khi gọi getAllDanhMuc({ TODANPHO });
+  // ?dm=hong → gọi rồi vẫn rỗng; ?dm=rong-cu → rỗng, phần nền tiện ích bản cũ
+  const DM = new URLSearchParams(location.search).get('dm') || '';
+  let dmRong = /rong|hong/.test(DM);
+  const dmGoi = [];
+  window.__dmGoi = dmGoi;
+  window.__dmRong = (b) => (dmRong = !!b); // (1.22.24) danh mục rỗng GIỮA CHỪNG
+  window.GLOBAL = window.GLOBAL || {};
+  window.GLOBAL.DanhMucVersion = { TODANPHO: 30199, DUONG: 634, XA: 20 };
+  window.VBDLISLocalDB = {
+    getVersion: () => ({ TODANPHO: 30199, DUONG: 634, XA: 20 }),
+    getData: () => ({ value: { toDanPhos: dmRong ? [] : TDP.map((r) => ({ toDanPhoId: r.id, tenToDanPho: r.text, xaId: 7498 })) } }),
+    getAllDanhMuc: (v) => {
+      dmGoi.push(v);
+      if (!/hong/.test(DM)) setTimeout(() => ((dmRong = false), log('(trang tải lại danh mục Tổ dân phố)')), 1500);
+    },
   };
   const dongMenu = () => document.querySelectorAll('.blm .dropdown.open').forEach((g) => g.classList.remove('open'));
 
@@ -212,11 +243,13 @@
   }
 
   function htmlHo() {
-    // nhóm người của hộ: nhãn kiểu thẻ + nút “+” (tooltip “Thêm”) + kính lúp (tooltip “Tìm kiếm”) trong cùng form-group
+    // (1.22.16 – trang thật 03/12) nhóm người của hộ: <div class="fieldset" data-title="Chủ hộ"> – tên khối vẽ bằng CSS :before, KHÔNG có chữ trong DOM;
+    // nút “+” = a[name=addcanhan] chỉ có biểu tượng, chú thích “Thêm” (Bootstrap chuyển sang data-original-title); kính lúp = a[name=searchcanhan]
     const nhom = (ten, idThem, idTim, idDs) =>
-      `<div class="blNhom"><div class="form-group blNhomDau"><label class="blTag">${ten}</label> <a class="btn btn-success btn-xs" id="${idThem}" title="Thêm"><i class="fa fa-plus"></i></a>` +
-      (idTim ? ` <a class="btn btn-info btn-xs" id="${idTim}" title="Tìm kiếm"><i class="fa fa-search"></i></a>` : '') +
-      `</div><div class="blDs" id="${idDs}"></div></div>`;
+      `<div class="fieldset blNhom" data-title="${ten}"><div class="canhanchonv2"><div class="action_wrapper btn-group-xs"><a class="btn btn-green" id="${idThem}" name="addcanhan" title="" data-original-title="Thêm"><i class="fa fa-plus-circle"></i></a>` +
+      '<a class="btn btn-green" name="editcanhan" data-original-title="Sửa" style="display:none"><i class="fa fa-edit"></i></a>' +
+      (idTim ? `<a class="btn btn-blue" id="${idTim}" name="searchcanhan" data-original-title="Tìm kiếm"><i class="fa fa-search"></i></a>` : '') +
+      `</div><div class="result_wrapper"><div class="blDs" id="${idDs}"></div></div></div></div>`;
     return cuaSo(
       'blmHo',
       1120,
@@ -297,7 +330,7 @@
         fg('Ngày hình thành', tx('bltNgayHT')),
         fg('SD đến ngày', tx('bltSdDen'))
       ) +
-      hang(fg('MĐSD quy hoạch', sl('bltMdsdQH', chonMd)), fg('MĐSD chi tiết', tx('bltMdsdCT')), fg('Thời hạn SD', tx('bltThoiHan'))) +
+      hang(fg('MĐSD quy hoạch', sl('bltMdsdQH', chonMd)), fg('MĐSD chi tiết', tx('bltMdsdCT')), fg('Thời hạn SD', tx('bltThoiHan', ' name="thoiHanSuDung"'))) +
       hang(fg('MĐSD phụ', sl('bltMdsdPhu', chonMd)), fg('Ghi chú', tx('bltGhiChuMD'))) +
       khung(
         'Nguồn gốc sử dụng',
@@ -369,6 +402,7 @@
 .blm .blBang td{border:1px solid #ddd;padding:4px;text-align:center}
 .blm .form-group > label.blTag{display:inline-block;width:auto;background:#d9edf7;color:#1f6fa3;font-weight:bold;font-style:normal;padding:2px 8px;border-radius:2px;text-align:left}
 .blm .blNhom{margin:6px 0}
+.blm .fieldset[data-title]:before{content:attr(data-title);font-weight:bold;color:#1f6fa3}
 .blm .blNhomDau{flex:none;justify-content:flex-start}
 .blm .blDs{padding:2px 0 2px 24px;color:#555}
 .blm .fa{font-style:normal}
@@ -409,6 +443,7 @@
   function tdpTim(term) {
     const q = nfc(term);
     if (!q) return [{ id: '', text: '--Chọn tổ dân phố--' }];
+    if (dmRong) return [{ id: 'new:' + String(term).trim(), text: '+ Thêm tổ dân phố "' + String(term).trim() + '"' }]; // (1.22.18)
     const w = q.split(' ');
     const khop = TDP.filter((r) => nfc(r.text).includes(q));
     const gan = w.length > 1 ? TDP.filter((r) => !khop.includes(r) && w.slice(0, -1).every((x) => nfc(r.text).split(' ').includes(x))) : [];
@@ -449,7 +484,46 @@
   }
   function tdpLap(id, dcId, cuaSoId) {
     const el = $id(id);
-    if (S2) $(el).select2({ dropdownParent: $('#' + cuaSoId), width: '100%', ajax: { delay: 250, transport: tdpMayChu } });
+    const p = id.slice(0, 3);
+    $id(p + 'Tinh').classList.add('ddlTinhThanh');
+    $id(dcId).setAttribute('name', 'diaChiChiTiet');
+    // (1.22.16 – trang thật 03/12) ngừng gõ 0,5 giây: trang XÓA hết mục, dựng lại select2 với kết quả máy chủ, mở lại, gõ lại chữ tìm
+    if (S2) {
+      let h = 0;
+      const lap = () => $(el).select2({ dropdownParent: $('#' + cuaSoId), width: '100%' });
+      lap();
+      $(el).on('select2:open', () => {
+        const o = document.querySelector('#' + cuaSoId + ' .select2-search__field, .select2-container--open .select2-search__field');
+        if (!o || o.__mock) return;
+        o.__mock = 1;
+        o.addEventListener('input', () => {
+          const q = o.value;
+          clearTimeout(h);
+          h = setTimeout(() => {
+            if (!dangMo(cuaSoId)) return;
+            const kq = tdpTim(q);
+            $(el).empty();
+            $(el).select2('destroy');
+            const xong = (mo) => {
+              el.innerHTML = kq.map((r) => `<option value="${esc(r.id)}">${esc(r.text)}</option>`).join('');
+              el.selectedIndex = -1;
+              lap();
+              if (mo) {
+                $(el).select2('open');
+                const o2 = document.querySelector('.select2-container--open .select2-search__field');
+                if (o2) o2.value = q;
+              }
+              log('(trang dựng lại ô Tổ dân phố theo “' + q + '”: ' + kq.length + ' mục)');
+            };
+            // (1.22.31) window.__tdpTre = ms: lần này trang để ô trống, không có select2 trong từng ấy ms rồi mới dựng lại
+            const tre = +window.__tdpTre || 0;
+            window.__tdpTre = 0;
+            if (tre) setTimeout(() => xong(false), tre);
+            else xong(true);
+          }, 500);
+        });
+      });
+    }
     else el.innerHTML = '<option value="">--Chọn tổ dân phố--</option>' + TDP.map((r) => `<option value="${r.id}">${esc(r.text)}</option>`).join('');
     nghe(el, 'change', () => tdpDoi(id, dcId));
   }
@@ -635,6 +709,10 @@
         cls: 'btn-orange',
         fn: async () => {
           await ban(500);
+          if ((+window.__sttHut || 0) > 0) {
+            window.__sttHut--; // (1.22.31) N lần “…” đầu trang không cấp số
+            return log('(trang KHÔNG cấp số thứ tự lần này)');
+          }
           B.S.sttSeq = (+B.S.sttSeq || 8650) + 1;
           const so = String(B.S.sttSeq);
           const d = donCua(hsNow());
@@ -671,7 +749,9 @@
     log('(' + ai(e) + ' bấm Hoàn tất – Nhập đơn đăng ký)');
     const hs = hsNow();
     const d = donCua(hs);
-    if (D.buoc4) trap('BẤM HOÀN TẤT Ở BƯỚC 4 – phải bấm Đóng (hồ sơ ' + hs.sbn + ')');
+    // (1.22.38) trang thật 03/12: Hoàn tất ở bước 4 được (nhập lại đơn) – hs.thu.ht4: hồ sơ thử việc nhập lại đơn, không bẫy; d.ht4 = đã Hoàn tất ở bước 4
+    if (D.buoc4 && !(hs.thu || {}).ht4) trap('BẤM HOÀN TẤT Ở BƯỚC 4 – phải bấm Đóng (hồ sơ ' + hs.sbn + ')');
+    if (D.buoc4) d.ht4 = (d.ht4 || 0) + 1;
     if (!d.luuTTDK) log('(lưu ý: Hoàn tất khi chưa bấm Lưu thông tin đăng ký lần nào)');
     else if (d.chuaLuu) log('(lưu ý: có thay đổi sau lần Lưu thông tin đăng ký cuối – Hoàn tất vẫn lưu)');
     if (!d.chu || !d.thua.length) log('(lưu ý: đơn ' + (d.chu ? '' : 'chưa có chủ ') + (d.thua.length ? '' : 'chưa có thửa') + ')');
@@ -803,7 +883,28 @@
       $id(id).innerHTML = ds.length ? ds.map((p) => `<div class="blDong">${esc(dongCN(p))}</div>`).join('') : '<i>Không có thông tin</i>';
     });
   }
+  // (1.22.16 – trang thật 03/12) cửa sổ vừa hiện: danh sách tỉnh chưa nạp; trang hẹn 0,5 giây một lần, nạp xong thì ĐỔ LẠI mọi ô theo giá trị lúc mở
+  function doLai(p, cua, dat) {
+    const t = $id(p + 'Tinh');
+    const goc = t.innerHTML;
+    if (t.options.length > 1) t.innerHTML = t.options[0].outerHTML;
+    let n = 0;
+    const h = setInterval(() => {
+      if (!dangMo(cua)) return clearInterval(h);
+      if (++n === 1) t.innerHTML = goc.includes('--Tỉnh khác--') ? goc : goc + '<option value="x">--Tỉnh khác--</option>';
+      if (n < 2) return;
+      clearInterval(h);
+      dat();
+      log('(trang đổ lại các ô của cửa sổ ' + cua + ')');
+    }, 500);
+  }
   function hoMo() {
+    hoDat();
+    moCua('blmHo');
+    log('(trang mở THÔNG TIN HỘ GIA ĐÌNH)');
+    doLai('blh', 'blmHo', hoDat);
+  }
+  function hoDat() {
     H.chuHo = null;
     H.voChong = null;
     H.thanhVien = [];
@@ -814,8 +915,6 @@
     tdpDat('blhTDP', null);
     set('blhDiaChi', DC0);
     hoVe();
-    moCua('blmHo');
-    log('(trang mở THÔNG TIN HỘ GIA ĐÌNH)');
   }
   // Lưu hộ: phải có chủ hộ → đóng cửa sổ hộ, cây Chủ sử dụng có “Hộ gia đình -…_ - Chủ hộ: Ông: … - Số CCCD:…”
   async function hoLuu(e) {
@@ -851,6 +950,12 @@
   const C = { kieu: 'chuHo', loaiGT: '' };
   const TEN_KIEU = { chuHo: 'Chủ hộ', voChong: 'Vợ/chồng chủ hộ', thanhVien: 'Thành viên khác', don: 'chủ sử dụng Cá nhân' };
   function cnMo(kieu) {
+    cnDat(kieu);
+    moCua('blmCaNhan');
+    log('(trang mở THÔNG TIN CÁ NHÂN – ' + (TEN_KIEU[kieu] || kieu) + ')');
+    doLai('blc', 'blmCaNhan', () => cnDat(kieu));
+  }
+  function cnDat(kieu) {
     C.kieu = kieu;
     ['blcHoTen', 'blcNgaySinh', 'blcNamSinh', 'blcDinhDanh', 'blcMaSoThue', 'blcNamMat', 'blcEmail', 'blcSdt', 'blcSoGT', 'blcNgayCap', 'blcNgayHH', 'blcGhiChu', 'blcNgo', 'blcSoNha'].forEach((id) =>
       set(id, '')
@@ -869,8 +974,6 @@
     set('blcNoiCap', NOI_CAP);
     tdpDat('blcTDP', null);
     set('blcDiaChi', DC0);
-    moCua('blmCaNhan');
-    log('(trang mở THÔNG TIN CÁ NHÂN – ' + (TEN_KIEU[kieu] || kieu) + ')');
   }
   // đổi Loại giấy tờ → trang tự xóa Số giấy tờ (như trang thật)
   function loaiGTDoi() {
@@ -971,6 +1074,12 @@
     }
   }
   function thuaMo(i) {
+    const t = thuaDat(i);
+    moCua('blmThua');
+    log(t ? '(trang mở THÔNG TIN THỬA ĐẤT – sửa thửa ' + t.soThua + ' (' + t.soTo + '), ô có sẵn giá trị đã lưu)' : '(trang mở THÔNG TIN THỬA ĐẤT – thêm thửa)');
+    doLai('blt', 'blmThua', () => thuaDat(i));
+  }
+  function thuaDat(i) {
     const d = donCua(hsNow());
     const t = i >= 0 ? d.thua[i] : null;
     T.i = t ? i : -1;
@@ -990,6 +1099,7 @@
       anDat('bltDienTich3', t ? t.dtNg || '' : '');
       s2Dat('bltMDSD', t ? t.mdsd || '' : '');
       set('bltThoiHan', t ? t.thoiHan || '' : '');
+      if (t && window.__hanXoa) setTimeout(() => set('bltThoiHan', t.thoiHan || ''), window.__hanXoa); // (1.22.36) trang thật đổ lại ô sau khi danh mục tải xong
       const k = t && t.nguonGoc ? NGUON_GOC.indexOf(t.nguonGoc) : -1;
       s2Dat('bltNguonGoc', k >= 0 ? String(k + 1) : '');
       tdpDat('bltTDP', t && t.toDanPhoId ? { id: t.toDanPhoId, text: t.toDanPho } : null);
@@ -998,8 +1108,7 @@
       T.dangDat = false;
     }
     T.dtTruoc = numOf('bltDienTich');
-    moCua('blmThua');
-    log(t ? '(trang mở THÔNG TIN THỬA ĐẤT – sửa thửa ' + t.soThua + ' (' + t.soTo + '), ô có sẵn giá trị đã lưu)' : '(trang mở THÔNG TIN THỬA ĐẤT – thêm thửa)');
+    return t;
   }
   const thuaDoc = () =>
     Object.assign(
@@ -1035,10 +1144,21 @@
       .map((x) => x[0]);
     if (thieu.length) {
       log('(trang không lưu thửa: thiếu ' + thieu.join(', ') + ')');
-      return B.toast('Cảnh báo', 'Vui lòng nhập: ' + thieu.join(', '), 'warning');
+      // (1.22.17 – mã trang thật) jQuery validate: chỉ tô đỏ ô (lớp error) + chú thích nổi, KHÔNG có câu báo nào
+      [['Số thửa', 'bltSoThua'], ['Số tờ', 'bltSoTo'], ['Diện tích', 'bltDienTich'], ['MĐSD cấp giấy', 'bltMDSD'], ['Địa chỉ chi tiết', 'bltDiaChi']].forEach(
+        ([ten, idO]) => $id(idO) && $id(idO).classList.toggle('error', thieu.includes(ten))
+      );
+      return;
     }
     const hs = hsNow();
     const d = donCua(hs);
+    // (1.22.17 – mã trang thật: CheckExistThuaDat) thửa đang có ở nơi khác → chỉ hiện hộp “Thửa đất đã tồn tại”, không lưu (mockBL.add({ don: { thua: [{ …, daCo: 1 }] } }))
+    if (T.i < 0 && ((window.BLM.S.flags || {}).daCo || []).includes(String(t.soThua))) return B.confirm('THÔNG BÁO', ['Thửa đất đã tồn tại'], [{ text: 'ĐỒNG Ý', cls: 'btn-orange' }]);
+    if (T.i >= 0 && d.thua[T.i] && d.thua[T.i].daCo) return B.confirm('THÔNG BÁO', ['Thửa đất đã tồn tại'], [{ text: 'ĐỒNG Ý', cls: 'btn-orange' }]);
+    if ((+window.__luuHut || 0) > 0) {
+      window.__luuHut--; // (1.22.33) N lần “Lưu” thửa đầu: trang không làm gì, không báo gì
+      return log('(bấm Lưu thửa – trang không làm gì)');
+    }
     if (t.dienTichPL) trap('LƯU THỬA ' + t.soThua + ' (' + t.soTo + ') KHI DIỆN TÍCH PL CÒN “' + t.dienTichPL + '” – hồ sơ ' + hs.sbn);
     if (T.i < 0 && d.thua.some((x) => soChuan(x.soThua) === soChuan(t.soThua) && soChuan(x.soTo) === soChuan(t.soTo)))
       trap('THÊM THỬA ' + t.soThua + ' (' + t.soTo + ') LẦN 2 – hồ sơ ' + hs.sbn);

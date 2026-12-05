@@ -2,10 +2,11 @@
 // Thứ tự như video: (1) mở lại Nhập đăng ký (tích Đăng ký lần đầu, thửa đầu trên cây → Sửa → Lưu, Lưu thông tin đăng ký, nút đỏ “Đóng” –
 // KHÔNG Hoàn tất) → (2) Cập nhật dữ liệu pháp lý → (3) Giấy tờ đính kèm (thêm dòng, tải file ĐÃ KÝ SỐ, tích “Giấy tờ gửi về một cửa”,
 // Cập nhật) → (4) Lưu kho hồ sơ quét (“+” → Chọn tập tin → Chỉnh sửa Loại giấy tờ → Cập nhật) → (5) Kết ISO → (6) đủ 5 tích: Chuyển tiếp
-// “5. Trả kết quả” (K.bl.forward). Tác vụ 2–4: tích “Đã xử lý” TRƯỚC rồi mới “Xử lý tác vụ”; Kết ISO không tích trước (trang tự tích).
+// “5. Trả kết quả” (K.bl.forward). (1.22.20 – bạn 03/12) LÀM XONG tác vụ nào mới tích “Đã xử lý” tác vụ đó; Kết ISO trang tự tích.
 // Dấu tiến độ trong S.stage[tb]: bl4don / bl4pl / bl4gt / bl4lk / bl4iso = việc đã xong; bl4P { k, at, n } ghi NGAY TRƯỚC nút quyết định
 // (Lưu thông tin đăng ký, Thực hiện, Cập nhật) – chạy lại giữa chừng thì xem trang (câu báo, cửa sổ mở lại từ máy chủ, số hồ sơ quét…)
 // rồi làm tiếp đúng việc, không bấm lại mù.
+// (1.22.27) lỗi của chính hồ sơ, thử 3 lần không được → Kết ISO “Không giải quyết” + Ghi chú lỗi: xem khối “LOI_MAX”.
 // Nạp TRƯỚC panel.js (cùng thế giới content script); panel.js gọi window.__vbdlisBL.buoc4(K, C, x, sig):
 //   K – hàm của panel (K.bl: hàm riêng Bắc Lũng), C – ngữ cảnh lần chạy (step, stopIf, alive, setTb, dlgNow, tickQt…), x – TB Bắc Lũng,
 //   sig – chữ ký màn hình (blkq / bldon / blres) – chỉ cho biết lần chạy đến từ đâu: module tự xem màn hình thật.
@@ -105,6 +106,9 @@
     const ISO_Q = K.ISO_DIALOGS || ISO_Q0;
     const AUTO_DLG = K.AUTO_DIALOGS || [];
     const id = String(x.tb);
+    // (1.22.14) 02/12 “Làm y Việt Yên” (chỉ phần đính file): TB có file KH 2959.07498.….DDK / .TBXN.pdf → Giấy tờ đính kèm chỉ tích “Đã xử lý”,
+    // Lưu kho: Thêm tập tin 2 dòng (Đơn đăng ký, Thông báo xác nhận kết quả đăng ký) rồi tải DDK, TBXN lên
+    const kieuVy = K.bl.kieuVy(x);
     const alive =
       typeof C.alive === 'function'
         ? C.alive
@@ -353,6 +357,7 @@
     async function markDone(k) {
       await K.setMark(id, 'bl4' + k, Date.now());
       if (pend(k)) await K.setMark(id, 'bl4P', null);
+      if (st().bl4L && st().bl4L.k === k) await K.setMark(id, 'bl4L', null); // (1.22.27) làm được rồi
     }
     const pendErr = (p, what) =>
       new Error(
@@ -431,7 +436,16 @@
     }
 
     // ----- giấy tờ bước 4 (K.bl.C.GT_ROWS) và file đã ký số -----
-    const kindKey = (k) => (k.startsWith('tb:') ? 'tb' : k);
+    const kindKey = (k) => (k.startsWith('tb:') || k === 'tbxn' ? 'tb' : k); // (1.22.14) 'tbxn'
+    // (1.22.14) kieuVy: 2 dòng của Danh sách tập tin; loại của dòng theo chữ (Loại hồ sơ quét / Mô tả)
+    const VY_ROWS = [
+      { name: LOAI.don, k: 'don' },
+      { name: LOAI.tb, k: 'tbxn' },
+    ];
+    const vyKind = (s) => {
+      const t = norm(s);
+      return /\bdon dang ky\b/.test(t) ? 'don' : /\bthong bao xac nhan\b/.test(t) ? 'tbxn' : '';
+    };
     // loại giấy tờ theo tên dòng / tên file: 'don' | 'gt' | 'tb:<tờ>_<thửa>' | ''
     const kindOf = (s) => {
       const t = norm(s);
@@ -486,7 +500,7 @@
     async function unqueueAll() {
       try {
         const fs = await signedOf();
-        const items = [fs.don, fs.gt, ...Object.values(fs.tb || {})].filter(Boolean);
+        const items = [fs.don, fs.gt, fs.tbxn, ...(fs.kh || []), ...Object.values(fs.tb || {})].filter(Boolean); // (1.22.14) tbxn
         if (items.length) await K.bl.unqueue(items);
       } catch (e) {}
     }
@@ -505,12 +519,13 @@
       return /^\d+$/.test(t) ? `0*${parseInt(t, 10)}` : t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     };
     // thửa ĐẦU trên cây “Thửa đất và tài sản” (nút cây “… <thửa> (<tờ>) - Diện tích…”) – phải là thửa của TB
-    function firstParcel(w) {
+    function firstParcel(w, bo) {
+      // bo (1.22.17): các thửa vừa thử mà cửa sổ thửa không lưu được → lấy thửa kế tiếp của TB
       const tree = w && w.querySelector('#treeTaiSan');
       if (!tree || tree.querySelector('.jstree-loading')) return null;
       let as = [...tree.querySelectorAll('a.jstree-anchor')];
       if (!as.length) as = [...tree.querySelectorAll('a')];
-      const ths = (x.thua || []).filter((t) => t && t.soThua && t.soTo);
+      const ths = (x.thua || []).filter((t) => t && t.soThua && t.soTo && !(bo && bo.includes(t)));
       for (const a of as.filter(shown)) {
         const s = norm(a.textContent);
         const t = ths.find((y) => new RegExp(`(^|[^\\d])${numRe(y.soThua)}\\s*\\(\\s*${numRe(y.soTo)}\\s*\\)`).test(s));
@@ -559,34 +574,205 @@
       const mt = (x.thua || []).find((y) => idN(y.soThua) === idN(nums.thua) && idN(y.soTo) === idN(nums.to));
       if (!mt || (t && mt !== t))
         throw new Error(`cửa sổ thửa đang mở là thửa ${nums.thua} tờ ${nums.to} – ${mt ? 'không phải thửa vừa chọn' : `không có trong TB ${id}`}: tiện ích không bấm Lưu`);
-      if (await dlgAny()) await dlgStep(AUTO_DLG, 'cửa sổ thửa đất');
-      const t0 = Date.now();
-      C.stopIf();
-      const rs = await K.act('clickBtn', { texts: ['Lưu'], inModal: true, win: THUA_SRC });
-      if (!rs.some((y) => y && y.ok)) {
-        const w = rs.find((y) => y && y.why && !y.none) || rs.find((y) => y && y.why);
-        throw new Error(`không bấm được “Lưu” của cửa sổ thửa (${(w && w.why) || 'không thấy nút'})`);
-      }
-      c.wait('đã bấm “Lưu”, chờ cửa sổ thửa đóng…');
-      for (;;) {
-        C.stopIf();
-        const dl = await dlgAny();
-        if (!dl && !winOf(WIN.thua) && winOf(WIN.don)) break;
-        const bad = K.toastsSince(t0).find(K.toastBad);
-        if (bad) throw new Error(`bấm “Lưu” cửa sổ thửa, trang báo “${clip(bad.raw)}”`);
-        if (dl) {
-          await dlgStep(AUTO_DLG, 'sau khi Lưu thửa');
-          continue;
+      // (1.22.17 – trang thật 03/12: TB 8793, 8021 bấm “Lưu” mà cửa sổ không đóng) chờ trang đổ xong ô rồi mới bấm; không đóng → điền ô đang trống
+      // theo dữ liệu TB, bấm lại (sửa đúng thửa đang mở, bấm lại không sinh gì mới), tới 3 lần. Vẫn không → lỗi ghi rõ trang đang báo gì
+      const M2 = window.__vbdlisBL || {};
+      if (M2.choO) await M2.choO(K, C);
+      let hop = '';
+      let hopAt = 0;
+      const xemHop = () => {
+        const d = K.pageDialog();
+        if (d) {
+          hop = dlgShow(d);
+          hopAt = Date.now();
         }
-        if (Date.now() - t0 > 30000 * K.slowK()) throw new Error('30 giây cửa sổ thửa đất chưa đóng sau khi bấm “Lưu” (trang báo thiếu ô?) – bạn xem');
-        await K.sleep(400);
+      };
+      // hộp “Thửa đất đã tồn tại” (không phải “… đã tồn tại trong lịch sử, tiếp tục?”): trang không lưu được thửa này – bấm lại cũng vậy
+      const daCo = (t0) => hopAt >= t0 && /da ton tai/.test(norm(hop)) && !/lich su/.test(norm(hop));
+      const oLoi = () => {
+        const w = winOf(WIN.thua);
+        const es = w ? [...w.querySelectorAll('input.error, select.error, textarea.error, [aria-invalid="true"]')] : [];
+        return [...new Set(es.map((e) => {
+          const l = (e.closest('.form-group, .input-group') || e.parentElement || e).querySelector('label');
+          return clip((l && l.textContent) || e.getAttribute('name') || '', 40).replace(/[*:\s]+$/, '');
+        }).filter(Boolean))];
+      };
+      const thieu = [];
+      if (hanT) thieu.push(...(await hanDien(M2, mt, c))); // (1.22.35, 1.22.36)
+      for (let lan = 1; ; lan++) {
+        if (await dlgAny()) await dlgStep(AUTO_DLG, 'cửa sổ thửa đất');
+        const t0 = Date.now();
+        let tAct = t0;
+        C.stopIf();
+        const rs = await K.act('clickBtn', { texts: ['Lưu'], inModal: true, win: THUA_SRC });
+        if (!rs.some((y) => y && y.ok)) {
+          const w = rs.find((y) => y && y.why && !y.none) || rs.find((y) => y && y.why);
+          throw new Error(`không bấm được “Lưu” của cửa sổ thửa (${(w && w.why) || 'không thấy nút'})`);
+        }
+        c.wait(`đã bấm “Lưu”${lan > 1 ? ` (lần ${lan})` : ''}, chờ cửa sổ thửa đóng…`);
+        let dong = false;
+        let bao = '';
+        for (;;) {
+          C.stopIf();
+          const dl = await dlgAny();
+          if (!dl && !winOf(WIN.thua) && winOf(WIN.don)) {
+            dong = true;
+            break;
+          }
+          const bad = K.toastsSince(t0).find(K.toastBad);
+          if (bad) bao = clip(bad.raw);
+          if (dl) {
+            xemHop();
+            await dlgStep(AUTO_DLG, 'sau khi Lưu thửa');
+            tAct = Date.now();
+            continue;
+          }
+          if (K.pageWorking() && Date.now() - t0 < 150000 * K.slowK()) tAct = Date.now();
+          else if (Date.now() - tAct > (bao || daCo(t0) ? 3000 : lan < 3 ? 12000 : 20000) * K.slowK()) break;
+          await K.sleep(400);
+        }
+        if (dong) break;
+        const ten = oLoi();
+        if (lan >= 3 || daCo(t0)) {
+          const e = new Error(
+            `cửa sổ thửa ${nums.thua} tờ ${nums.to} bấm “Lưu” ${lan} lần chưa đóng (${
+              [hop ? `trang hiện hộp “${clip(hop, 90)}”` : '', bao && `trang báo “${bao}”`, ten.length && !daCo(t0) && `ô trang đòi: ${ten.slice(0, 5).join(', ')}`].filter(Boolean).join('; ') || 'trang không báo gì'
+            }) – bạn xem`
+          );
+          e.thuaKhongLuu = mt;
+          e.daTon = daCo(t0);
+          throw e;
+        }
+        c.wait(`cửa sổ thửa chưa đóng${ten.length ? ` (ô trang đòi: ${ten.slice(0, 5).join(', ')})` : ''} – xem ô trống rồi bấm “Lưu” lại…`);
+        if (M2.dienThieu) {
+          try {
+            thieu.push(...(await M2.dienThieu(K, C, x, mt, c)));
+          } catch (e) {
+            C.stopIf();
+            thieu.push(`⚠ ${clip((e && e.message) || e, 100)}`);
+          }
+        }
+        await K.sleep(700);
       }
-      c.ok(`thửa ${nums.thua} tờ ${nums.to}`);
+      c.ok(`thửa ${nums.thua} tờ ${nums.to}${thieu.length ? ` (đã điền ô trống: ${thieu.join(', ')})` : ''}`);
+    }
+    // (1.22.17) cửa sổ thửa đầu không lưu được → đóng (không lưu), thử thửa kế tiếp của TB, tới 3 thửa
+    // (1.22.19 – bạn 03/12: “Bỏ qua Lưu thửa”, TB 8159, 8793) trang báo “Thửa đất đã tồn tại” → đóng cửa sổ thửa (không lưu), làm tiếp Lưu thông
+    // tin đăng ký. (1.22.22 – bạn 03/12: “Bỏ qua thửa đó”) TB nhiều thửa: thử thửa kế tiếp (tới 3 thửa), thửa nào cũng “đã tồn tại” thì cũng bỏ qua. true = đã bỏ qua
+    async function boQuaThua(e) {
+      if (!e || !e.daTon) return false;
+      if (winOf(WIN.thua)) await closeTop(THUA_SRC, () => !winOf(WIN.thua), 'thửa đất');
+      if (!(await K.waitUntil(() => !!winOf(WIN.don), 10000, alive))) throw e;
+      C.step('Lưu thửa').skip('trang báo “Thửa đất đã tồn tại” – bỏ qua, làm tiếp “Lưu thông tin đăng ký”');
+      await K.sleep(600);
+      return true;
     }
     async function thuaEdit() {
-      const c = C.step('Chọn thửa đầu trên cây → “Sửa”');
+      const bo = [];
+      for (;;)
+        try {
+          return await thuaEdit1(bo);
+        } catch (e) {
+          if (!e || !e.thuaKhongLuu) throw e;
+          bo.push(e.thuaKhongLuu);
+          if (bo.length >= 3 || (x.thua || []).filter((t) => t && t.soThua && t.soTo && !bo.includes(t)).length < 1) {
+            if (await boQuaThua(e)) return;
+            throw e;
+          }
+          // (1.22.18 – trang thật) cửa sổ thửa đang mở thì trang ẨN cửa sổ đơn: đóng cửa sổ thửa (không lưu) rồi mới xem cây đơn còn thửa nào của TB
+          note(`${clip(e.message, 200)} – thử thửa kế tiếp của TB`);
+          await closeTop(THUA_SRC, () => !winOf(WIN.thua), 'thửa đất');
+          if (!(await K.waitUntil(() => !!firstParcel(winOf(WIN.don), bo), 10000, alive))) {
+            if (await boQuaThua(e)) return; // đơn không còn thửa nào khác của TB
+            throw e;
+          }
+          await K.sleep(600);
+        }
+    }
+    // (1.22.35 – trang thật 03/12, TB 9107, 9490) pháp lý bị từ chối: “Thửa đất số 633(63), …: không có thời hạn sử dụng” – đơn cũ nhập thiếu ô Thời hạn SD.
+    // Mở lại đơn, “Sửa” từng thửa trang nêu tên, điền Thời hạn SD nếu đang TRỐNG (cùng giá trị bước 2 vẫn điền), “Lưu”. Ô khác giữ nguyên. Mỗi TB một lần
+    let hanT = false;
+    // (1.22.36 – trang thật 03/12, TB 9107, 9579: “Sửa” + “Lưu” đủ các thửa mà trang vẫn báo thiếu) thửa có nhiều MĐSD thì mỗi MĐSD một ô Thời hạn SD; trang đổ lại ô sau
+    // khi danh mục tải xong (xóa chữ vừa điền). Đọc mọi ô trước / sau, điền ô trống (và “50 năm” ghi tắt), đọc lại sau 1,3 giây rồi mới “Lưu”. Ô có ngày / Lâu dài: giữ.
+    // Ghi giá trị vào dấu bl4plL.doc (không có thông tin cá nhân) – vẫn bị từ chối thì câu ⏸ nói rõ trang đang có gì
+    const hanO = () => {
+      const w = winOf(WIN.thua);
+      return w ? [...w.querySelectorAll('input[name="thoiHanSuDung"]')] : [];
+    };
+    const hanThieu = (v) => !String(v || '').replace(/[-\/\s]/g, '') || (/^50 nam\.?$/.test(norm(v)) && norm(v) !== norm(K.bl.C.THOI_HAN));
+    async function hanDien(M2, mt, c) {
+      const doc = () => hanO().map((e) => clip(String(e.value || '').trim(), 50));
+      const cu = doc();
+      const w = winOf(WIN.thua);
+      const v1 = (n) => [...((w && w.querySelectorAll(`[name="${n}"]`)) || [])].map((e) => clip(String(e.value || '').trim(), 12)).filter(Boolean).join('+');
+      const kem = { md: v1('loaiMucDichSuDungId'), den: v1('ngaySuDung') };
+      const out = [];
+      if (!cu.length) {
+        if (M2.dienThieu) out.push(...(await M2.dienThieu(K, C, x, mt, c, ['thoiHan'])));
+      } else
+        for (let lan = 1; lan <= 3; lan++) {
+          const l = hanO().filter((e) => hanThieu(e.value));
+          if (!l.length) break;
+          for (const e of l) {
+            C.stopIf();
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(e, K.bl.C.THOI_HAN);
+            for (const n of ['input', 'change', 'blur']) e.dispatchEvent(new Event(n, { bubbles: true }));
+          }
+          if (lan === 1) out.push(`Thời hạn SD${l.length > 1 ? ` (${l.length} ô)` : ''}`);
+          await K.sleep(1300);
+        }
+      const moi = doc();
+      const L = st().bl4plL || {};
+      await K.setMark(id, 'bl4plL', { ...L, doc: { ...(L.doc || {}), [`${idN(mt.soTo)}_${idN(mt.soThua)}`]: { cu, moi, ...kem } } });
+      return out;
+    }
+    // sau khi “Lưu” thửa: cây của đơn ghi “Thời hạn sử dụng: …” gì cho thửa đó (cây chưa mở nhánh → không có chữ, bỏ qua)
+    async function hanCay(t) {
+      await K.sleep(700);
+      const f = firstParcel(winOf(WIN.don), (x.thua || []).filter((y) => y !== t));
+      const li = f && f.a.closest('li');
+      const cay = [...((li && li.querySelectorAll('a.jstree-anchor')) || [])].map((e) => /Thời hạn sử dụng:\s*(.*?)(?=\s+-\s|$)/.exec(String(e.textContent || ''))).filter(Boolean).map((m) => clip(m[1].trim(), 50));
+      const L = st().bl4plL || {};
+      const k = `${idN(t.soTo)}_${idN(t.soThua)}`;
+      if (L.doc && L.doc[k]) await K.setMark(id, 'bl4plL', { ...L, doc: { ...L.doc, [k]: { ...L.doc[k], cay } } });
+    }
+    const hanCau = () => {
+      const d = Object.values((st().bl4plL || {}).doc || {});
+      if (!d.length) return '';
+      const g = (k) => [...new Set(d.flatMap((y) => (Array.isArray(y[k]) && y[k].length ? y[k] : ['?'])).map((v) => v || 'trống'))].slice(0, 4).join(' / ');
+      return ` (tiện ích đã mở ${d.length} thửa: ô Thời hạn SD lúc mở “${g('cu')}”, lúc Lưu “${g('moi')}”, cây đơn ghi “${g('cay')}”)`;
+    };
+    const plHan = () => {
+      const p = st().bl4plL;
+      if (!p || !(+p.sua > (+st().dat || 0)) || p.xong || !Array.isArray(p.th)) return null;
+      const l = (x.thua || []).filter((t) => t && p.th.includes(`${idN(t.soTo)}_${idN(t.soThua)}`));
+      return l.length ? l : null;
+    };
+    async function thuaHan(l) {
+      let ok = 0;
+      for (const t of l) {
+        hanT = true;
+        try {
+          await thuaEdit1((x.thua || []).filter((y) => y !== t));
+          ok++;
+          await hanCay(t);
+        } catch (e) {
+          if (!e || !e.thuaKhongLuu) throw e;
+          if (await boQuaThua(e)) continue;
+          note(`${clip(e.message, 200)} – để lại, làm thửa kế tiếp`);
+          await closeTop(THUA_SRC, () => !winOf(WIN.thua), 'thửa đất');
+          if (!(await K.waitUntil(() => !!winOf(WIN.don), 10000, alive))) throw e;
+          await K.sleep(600);
+        } finally {
+          hanT = false;
+        }
+      }
+      C.step('Điền Thời hạn SD còn thiếu').ok(`đã mở và lưu ${ok}/${l.length} thửa trang nêu`);
+    }
+    async function thuaEdit1(bo) {
+      const c = C.step(bo.length ? 'Chọn thửa kế tiếp trên cây → “Sửa”' : 'Chọn thửa đầu trên cây → “Sửa”');
       let fp = null;
-      await K.waitUntil(() => !!(fp = firstParcel(winOf(WIN.don))), 10000, alive);
+      await K.waitUntil(() => !!(fp = firstParcel(winOf(WIN.don), bo)), 10000, alive);
       if (!fp) throw new Error(`cây “Thửa đất và tài sản” của đơn chưa có thửa của TB ${id} – tiện ích không sửa thửa`);
       if (!picked(fp.a)) {
         K.clickPage(fp.a);
@@ -669,6 +855,62 @@
       c.ok(n ? `đã thêm ${n} thửa` : 'các thửa đã có trong đơn');
       return true;
     }
+    // (1.22.16 – trang thật 03/12: TB đã biết số biên nhận, đơn mở ra trống) xem cây đơn TRƯỚC khi đụng vào đơn:
+    //   'co'    – cây Thửa đất có thửa của TB → làm như thường
+    //   'trong' – ~25 giây, 5 lần đọc liền không có chủ, không có thửa → đơn đã cập nhật pháp lý (luật 1.22.4): không lưu đơn, không “Thực hiện” pháp lý
+    //   'thieu' – có đúng chủ của TB (CCCD) mà chưa có thửa → thêm thửa như bước 2
+    //   ''      – không rõ → làm như cũ (thuaEdit báo lỗi)
+    async function donXem() {
+      const c = C.step('Xem cây đơn');
+      const trong = (ns) => !(ns || []).some((n) => String((n && n.text) || '').trim() && !/khong co du lieu|loading|dang tai/.test(norm(n.text)));
+      let same = 0;
+      let sig0 = null;
+      let t0 = Date.now();
+      let dem = 0;
+      while (Date.now() - t0 < 45000 * K.slowK()) {
+        C.stopIf();
+        if ((await dlgAny()) && dem++ < 5) {
+          await dlgStep(AUTO_DLG, 'cửa sổ đơn');
+          t0 = Date.now();
+          same = 0;
+          continue;
+        }
+        if (firstParcel(winOf(WIN.don))) {
+          c.ok('đơn có thửa của TB');
+          return 'co';
+        }
+        const f = (await K.act('donRead')).find((y) => y && y.ok);
+        if (!f || f.loading || K.pageWorking()) {
+          same = 0;
+          await K.sleep(700);
+          continue;
+        }
+        const sig = JSON.stringify([(f.chu || []).map((n) => n.text), (f.thua || []).map((n) => n.text)]);
+        same = sig === sig0 ? same + 1 : 0;
+        sig0 = sig;
+        if (!trong(f.thua) && same >= 5) {
+          c.skip('cây Thửa đất không có thửa nào của TB');
+          return '';
+        }
+        if (Date.now() - t0 >= 25000 && same >= 5) {
+          if (trong(f.chu)) {
+            c.skip('~25 giây đơn vẫn trống (không chủ, không thửa) – đơn đã cập nhật pháp lý');
+            return 'trong';
+          }
+          const ccs = (x.chu || []).map((p) => String((p && p.soGiayTo) || '').replace(/\D/g, '')).filter((s) => s.length === 12);
+          const chuT = (f.chu || []).map((n) => String(n.text || '')).join(' | ');
+          if (ccs.some((s) => new RegExp(`(^|\\D)${s}(\\D|$)`).test(chuT))) {
+            c.skip('đơn có đúng chủ (CCCD) nhưng chưa có thửa');
+            return 'thieu';
+          }
+          c.skip('đơn chưa có thửa, chủ trên đơn không khớp CCCD của TB');
+          return '';
+        }
+        await K.sleep(700);
+      }
+      c.skip('không đọc chắc được cây đơn');
+      return '';
+    }
     async function taskDon(where0) {
       if (isDone('don')) {
         if (winOf(WIN.thua)) await closeTop(THUA_SRC, () => !winOf(WIN.thua), 'thửa đất');
@@ -676,25 +918,117 @@
         return;
       }
       let thuaOk = false;
-      if (where0 === 'qt') await openTask('nhap', 'Nhập đơn đăng ký', () => !!winOf(WIN.don));
+      let plTick = null; // (1.22.27) ô “Đã xử lý” của pháp lý trên trang trước khi mở đơn: 0 chưa tích, 1 đã tích / đã bấm Thực hiện
+      donKq = '';
+      if (where0 === 'qt') {
+        const rp = rowOf(await qtNow(), 'pl');
+        if (rp && rp.chk) plTick = rp.chk.checked || pend('pl') ? 1 : 0;
+        await openTask('nhap', 'Nhập đơn đăng ký', () => !!winOf(WIN.don));
+      }
       else if (where0 === 'thua') {
-        await thuaSave(null); // làm tiếp ở cửa sổ thửa đang mở (đã kiểm thửa của TB)
+        // làm tiếp ở cửa sổ thửa đang mở (đã kiểm thửa của TB)
+        try {
+          await thuaSave(null);
+        } catch (e) {
+          if (!(await boQuaThua(e))) throw e;
+        }
         thuaOk = true;
       }
       const p = pend('don');
       if (p && ((S.lastMsg && S.lastMsg.lt) || 0) > p.at) {
         C.step('Lưu thông tin đăng ký').skip(`trang đã báo “Cập nhật đơn đăng ký thành công” sau cú bấm lúc ${hhmm(p.at)} – không bấm lại`);
       } else {
+        const kq = thuaOk || st().bl4add ? '' : await donXem();
+        donKq = thuaOk ? 'co' : kq;
+        if (kq === 'trong') {
+          await K.setMark(id, 'bl4tr', { at: Date.now(), pl: plTick });
+          // (1.22.28) đơn trống vì bước 2 mọi thửa “đã tồn tại” (bl2tr) chứ không phải vì pháp lý đã vào → lỗi của hồ sơ, không coi là đã cập nhật
+          const tr2 = st().bl2tr;
+          if (tr2 && plTick === 0)
+            throw Object.assign(new Error(`bước 2 trang báo cả ${tr2.n} thửa “Thửa đất đã tồn tại”, đơn không có thửa nào`), { hetThua: tr2.n, chac: 1 });
+          if (tr2) throw new Error('đơn trống từ bước 2 (mọi thửa đã tồn tại) mà ô pháp lý không rõ đã làm chưa – tiện ích không làm tiếp, bạn xem');
+          // hồ sơ đã kiểm đúng số biên nhận ở Quy trình; đơn trống hẳn = đã cập nhật pháp lý → đóng đơn (không lưu), làm tiếp Giấy tờ → Lưu kho → Kết ISO
+          await donClose();
+          await markDone('don');
+          await markDone('pl');
+          C.step('Nhập đăng ký, Cập nhật dữ liệu pháp lý').skip('đơn trống (đã cập nhật pháp lý) – làm tiếp Giấy tờ đính kèm → Lưu kho → Kết ISO');
+          return;
+        }
+        if (kq === 'thieu') await K.setMark(id, 'bl4add', { at: Date.now(), n: (x.thua || []).length });
+        if (kq === 'thieu' && st().bl2tr && st().bl2bo && !st().bl4L) await K.setMark(id, 'bl2bo', null); // (1.22.28) thử thêm lại từng thửa một lượt
         await donDK();
         await donMaCheck();
         // (1.22.2) hồ sơ nhận theo tên chủ mà đơn chưa có thửa (dấu bl4add) → thêm các thửa của TB như bước 2 (thửa đã có thì bỏ qua), không “Sửa” lại
         let added = false;
         if (st().bl4add && !thuaOk) added = await addParcels();
-        if (!thuaOk && !added) await thuaEdit();
+        const han = plHan(); // (1.22.35)
+        if (han) await thuaHan(han);
+        else if (!thuaOk && !added) await thuaEdit();
         await donSave();
       }
       await donClose();
+      if (plHan()) await K.setMark(id, 'bl4plL', { ...st().bl4plL, xong: Date.now() });
       await markDone('don');
+    }
+
+    // =============== (1.22.38 – bạn 03/12) pháp lý báo đơn chưa nhập đủ → nhập lại đơn như bước 2 ===============
+    // “Không tìm thấy dữ liệu biến động của hồ sơ” = chưa nhập thông tin bước 2 (bạn: “bấm vào nhập đăng ký và nhập thông tin như bước 2”).
+    // “… không có thời hạn sử dụng” (bạn: “bấm vào nhập đăng ký kiểm tra điều kiện cấp giấy và đăng ký lần đầu, nếu các thửa đấy thiếu thời hạn thì
+    // bổ sung luôn cái 50 năm”). Trang thật 03/12 (9579, 11174): bạn đổi tay sang Bước 2, 🤖 nhập lại đơn + Hoàn tất → pháp lý qua; cách 1.22.35–36
+    // (Sửa thửa, Lưu, Đóng – không Hoàn tất) không qua. Nên: Đồng ý hộp, đóng cửa sổ pháp lý → TB về Bước 2 (K.bl.veB2) → mở Nhập đăng ký →
+    // (thời hạn) Điều kiện cấp giấy, Đăng ký lần đầu, Thời hạn SD trống của thửa trang nêu → phần bước 2 (window.__vbdlisBL.buoc2): số thứ tự, hộ,
+    // thửa còn thiếu, đối chiếu, Lưu thông tin đăng ký, Hoàn tất → Quy trình bước 4 → TB về Bước 4 (1.22.37), làm tiếp pháp lý.
+    // Mỗi hồ sơ MỘT lần (dấu bl2ve; bạn đổi tay Trạng thái thì được thêm một lần)
+    const BIEN_DONG = /khong tim thay du lieu bien dong/;
+    const veDaLam = () => {
+      const v = st().bl2ve;
+      return !!v && !(+st().dat > +v.at);
+    };
+    // '' = nhập lại được; khác = vì sao không
+    const veKhong = () => {
+      if (typeof K.bl.veB2 !== 'function' || typeof M.buoc2 !== 'function') return 'bảng điền chưa có phần nhập lại đơn – F5 trang';
+      if (veDaLam()) return `đã nhập lại đơn như bước 2 lúc ${hhmm(st().bl2ve.at)} mà trang vẫn báo`;
+      return typeof M.duBuoc2 === 'function' ? M.duBuoc2(K, x) : '';
+    };
+    async function nhapLai(d, c, kieu, th) {
+      const what = kieu === 'bd' ? 'trang báo “Không tìm thấy dữ liệu biến động của hồ sơ” (đơn chưa nhập như bước 2)' : `trang báo ${th.length ? `${th.length} thửa ` : ''}“không có thời hạn sử dụng”`;
+      c.wait(`${what} – bấm “Đồng ý”, đóng cửa sổ pháp lý, nhập lại đơn như bước 2…`);
+      await K.plNone(d, { stopIf: C.stopIf }, what);
+      if (pend('pl')) await K.setMark(id, 'bl4P', null); // trang từ chối, chưa cập nhật gì
+      K.bl.veB2(x, { k: kieu, th: th.slice(0, 40) });
+      c.skip(`${what} – TB về Bước 2: mở Nhập đăng ký, nhập lại đơn như bước 2, Hoàn tất, rồi cập nhật pháp lý lại`);
+      try {
+        await openTask('nhap', 'Nhập đơn đăng ký', () => !!winOf(WIN.don));
+        if (kieu === 'han' && (await donXem()) === 'co') {
+          await donDK();
+          const l = (x.thua || []).filter((t) => t && th.includes(`${idN(t.soTo)}_${idN(t.soThua)}`));
+          if (l.length)
+            try {
+              await thuaHan(l);
+            } catch (e) {
+              C.stopIf();
+              note(`Điền Thời hạn SD: ${clip((e && e.message) || e, 200)} – làm tiếp phần bước 2`);
+              if (winOf(WIN.thua)) await closeTop(THUA_SRC, () => !winOf(WIN.thua), 'thửa đất');
+            }
+        }
+        await M.buoc2(K, C, x, sig);
+      } catch (e) {
+        // lỗi giữa chừng: TB đang ở Bước 2 – lần sau 🤖 làm tiếp theo màn hình (cửa sổ đơn → phần bước 2); không đếm là lỗi của hồ sơ
+        if (e && typeof e === 'object') e.veLoi = true;
+        throw e;
+      }
+      const s = st();
+      if (s.don && s.ld && s.b4 && !s.bl4don) await markDone('don'); // đơn vừa Hoàn tất, TB đã về Bước 4 → không mở lại đơn
+      throw Object.assign(new Error('đã nhập lại đơn như bước 2'), { veB2: true });
+    }
+    // hộp “Không tìm thấy dữ liệu biến động của hồ sơ”: nhập lại đơn; đã nhập lại rồi → Đồng ý, đóng cửa sổ, báo rõ (⏸)
+    async function bienDong(d, c) {
+      const why = veKhong();
+      if (!why) return nhapLai(d, c, 'bd', []);
+      const what = 'trang báo “Không tìm thấy dữ liệu biến động của hồ sơ”';
+      await K.plNone(d, { stopIf: C.stopIf }, what);
+      if (pend('pl')) await K.setMark(id, 'bl4P', null);
+      throw new Error(`${what} (đơn chưa có thông tin bước 2) – ${why}; tiện ích không nhập lại nữa, bạn xem đơn trên VBDLIS`);
     }
 
     // =============== (2) Cập nhật dữ liệu pháp lý (01/12 – Bắc Lũng) ===============
@@ -706,7 +1040,30 @@
       const what = 'trang báo “Không thể cập nhật dữ liệu pháp lý” (không có gì để cập nhật)';
       if (!soleOk(d)) throw new Error('trang báo “Không thể cập nhật dữ liệu pháp lý” – hộp có câu hỏi / nhiều nút: tiện ích không tự bấm, bạn xem');
       c.wait(`${what} – tiện ích bấm “Đồng ý”, đóng cửa sổ, làm tiếp`);
+      // (1.22.34) giữ nguyên câu trang báo: Lưu kho không có đơn thì đây là lý do thật (TB 9107)
+      const chu = String((dlgBodyEl(d) || {}).textContent || (d && d.text) || '').replace(/\s+/g, ' ');
+      const cu = st().bl4plL || {};
+      // (1.22.35) các thửa trang nêu “không có thời hạn sử dụng”: “Thửa đất số <thửa>(<tờ>), …: không có …”
+      const th = [];
+      for (const m of chu.matchAll(/thửa đất số ([^:;]*):([^;]*?)(?=\d+\. Đăng ký|;|$)/gi))
+        if (/khong co thoi han/.test(norm(m[2]))) for (const n of m[1].matchAll(/(\d+)\s*\(\s*(\d+)\s*\)/g)) th.push(`${idN(n[2])}_${idN(n[1])}`);
+      const L0 = { at: Date.now(), loi: clip(chu.replace(/^.*?(?=thửa đất số)/i, '').replace(/^(thửa đất số [^:]*):\s*(.*)$/i, '$2 – $1'), 300), th, lai: +cu.lai || 0, sua: +cu.sua || 0, xong: +cu.xong || 0, doc: cu.doc || null };
+      await K.setMark(id, 'bl4plL', L0);
+      // (1.22.38) thiếu thời hạn → nhập lại đơn như bước 2 (có Hoàn tất), một lần; đã làm rồi / không làm được → như 1.22.35
+      if (/khong co thoi han su dung/.test(norm(chu))) {
+        const why = veKhong();
+        if (!why) return nhapLai(d, c, 'han', th);
+        note(`Không nhập lại đơn: ${why}`);
+      }
       const did = await K.plNone(d, { stopIf: C.stopIf }, what);
+      const coTh = (x.thua || []).filter((t) => t && th.includes(`${idN(t.soTo)}_${idN(t.soThua)}`)).length;
+      if (coTh && !(L0.sua > (+st().dat || 0))) {
+        await K.setMark(id, 'bl4plL', { ...L0, sua: Date.now(), xong: 0 });
+        if (pend('pl')) await K.setMark(id, 'bl4P', null); // trang từ chối, chưa cập nhật gì
+        await K.setMark(id, 'bl4don', null);
+        c.skip(`trang báo ${th.length} thửa không có thời hạn sử dụng – mở lại Nhập đăng ký, điền Thời hạn theo dữ liệu, rồi cập nhật pháp lý lại`);
+        throw Object.assign(new Error('mở lại Nhập đăng ký để điền Thời hạn'), { gtLai: true });
+      }
       await markDone('pl');
       c.skip(`${what}${did ? ' – ' + did : ''}`);
     }
@@ -719,12 +1076,12 @@
       if (where0 === 'qt') {
         const p = pend('pl');
         if (p && plToast(p.at)) {
+          await K.setMark(id, 'bl4plOk', Date.now());
           await markDone('pl');
           C.step(NAME.pl).ok(`trang đã báo “Cập nhật dữ liệu pháp lý thành công” (bấm lúc ${hhmm(p.at)})`);
           return;
         }
         if (p && recent(p)) throw pendErr(p, WHAT);
-        await tickRow(rowOf(await qtNow(), 'pl'), NAME.pl);
         await openTask('pl', NAME.pl, () => !!plWin());
       }
       const c = C.step('Cập nhật dữ liệu pháp lý: “Thực hiện”, “Đồng ý”');
@@ -736,8 +1093,14 @@
         else if (recent(p1)) throw pendErr(p1, WHAT);
       }
       if (!t0) {
+        // (1.22.38) hộp “Không tìm thấy dữ liệu biến động” hiện ngay sau khi cửa sổ mở – chờ trang tải xong rồi mới xem hộp
+        if (where0 === 'qt') {
+          await K.waitUntil(() => !!K.pageDialog() || !K.pageWorking(), 8000 * K.slowK(), alive);
+          await K.sleep(700);
+        }
         const d0 = K.pageDialog();
         if (d0) {
+          if (BIEN_DONG.test(dlgAll(d0))) return bienDong(d0, c);
           if (PL_HOAN.test(dlgAll(d0))) return plNothing(d0, c);
           throw new Error('trang đang hiện hộp hỏi / thông báo – tiện ích không bấm “Thực hiện”');
         }
@@ -757,6 +1120,7 @@
         const d = K.pageDialog();
         if (d) {
           const t = dlgAll(d);
+          if (BIEN_DONG.test(t)) return bienDong(d, c); // (1.22.38)
           const bad = /loi|khong thanh cong|that bai|vui long|chua chon|khong the|khong duoc|khong co/.test(t);
           if (bad && PL_HOAN.test(t)) return plNothing(d, c);
           const yes = d.buttons.find((b) => b.isConnected && btnText(b) === 'dong y');
@@ -793,6 +1157,7 @@
         await closeBox(plWin(), NAME.pl, () => !plWin());
         await backToQt(() => !plWin(), 'đóng cửa sổ Cập nhật dữ liệu pháp lý');
       }
+      await K.setMark(id, 'bl4plOk', Date.now()); // (1.22.27) pháp lý đã vào → hồ sơ này không bao giờ “Không giải quyết”
       await markDone('pl');
       c.ok(plToast(t0) ? 'trang báo “Cập nhật dữ liệu pháp lý thành công”' : 'đã xong (cửa sổ đóng, Quy trình hiện lại)');
     }
@@ -835,6 +1200,8 @@
       const ch = r.ky.querySelector('input[type="checkbox"]');
       if (ch) return ch.checked;
       if (r.ky.querySelector('.fa-check, .glyphicon-ok, .fa-check-square-o') || /✓|✔/.test(r.ky.textContent || '')) return true;
+      // (1.22.29 – mã trang thật 03/12) máy chủ chấm “đã ký số” lúc tải file lên: được = fa-check, KHÔNG được = fa-uncheck (trước đây đọc thành “không rõ”)
+      if (r.ky.querySelector('.fa-uncheck, .fa-times')) return false;
       return null;
     };
     const nameInput = (w) =>
@@ -853,8 +1220,19 @@
       }
       return null;
     };
+    // (1.22.33 – trang thật 03/12, TB 8699: bấm “+” 10 giây không ra dòng) mã trang: “+” thêm dòng vào bảng đang giữ trong trang, CHƯA gửi máy chủ; bảng chưa nạp xong thì dòng
+    // mất → chờ, đọc lại, vẫn không có dòng thì gõ + bấm lại, tới 3 lần (dòng trùng thì mục kiểm “đúng 1 dòng” ở taskGt dừng trước khi lưu)
     async function gtAdd(it) {
-      const c = C.step(`Giấy tờ đính kèm: thêm dòng “${it.name}”`);
+      for (let lan = 1; ; lan++)
+        try {
+          return await gtAdd1(it, lan);
+        } catch (e) {
+          if (!e || !e.chuaCo || lan >= 3) throw e;
+          await K.sleep(4000);
+        }
+    }
+    async function gtAdd1(it, lan) {
+      const c = C.step(`Giấy tờ đính kèm: thêm dòng “${it.name}”${lan > 1 ? ` (bấm lại lần ${lan})` : ''}`);
       const w = gtWin();
       const inp = w && nameInput(w);
       if (!inp) throw new Error('không thấy ô “Tên tài liệu muốn thêm” của cửa sổ Giấy tờ đính kèm');
@@ -879,7 +1257,10 @@
         if (d) throw new Error(`bấm “+” thêm dòng “${it.name}”, trang báo “${dlgShow(d)}”`);
         const bad = K.toastsSince(t0).find(K.toastBad);
         if (bad) throw new Error(`bấm “+” thêm dòng “${it.name}”, trang báo “${clip(bad.raw)}”`);
-        if (Date.now() - t0 > 10000 * K.slowK()) throw new Error(`bấm “+” rồi mà chưa thấy dòng “${it.name}” – tiện ích không bấm lại (tránh thêm trùng)`);
+        if (Date.now() - t0 > 10000 * K.slowK()) {
+          c.skip(`bấm “+” lần ${lan} mà chưa thấy dòng`);
+          throw Object.assign(new Error(`đã bấm “+” ${lan} lần mà chưa thấy dòng “${it.name}” – bạn xem trang`), { chuaCo: true });
+        }
         await K.sleep(300);
       }
       c.ok();
@@ -939,14 +1320,18 @@
         C.stopIf();
         if (row.uploaded() && !kySoDlg()) throw DONE;
       };
-      try {
-        await K.uploadScanRow(row, file, c, stop, () => [row]);
-      } catch (e) {
-        if (e !== DONE) {
+      for (let lan = 1; ; lan++)
+        try {
+          await K.uploadScanRow(row, file, c, stop, () => [row]);
+          break;
+        } catch (e) {
+          if (e === DONE) break;
           if (e && e.kySoDlg) await gtKySo(e.kySoDlg, item);
-          throw e;
+          // (1.22.16 – trang thật 03/12: Chrome bị che, tải 1 file hơn 2 phút) chờ tải quá lâu → tải lại dòng này MỘT lần nữa (dòng vẫn chỉ có 1 tập tin)
+          if (lan > 1 || !/chưa thấy tải xong/.test(String((e && e.message) || '')) || K.pageDialog() || !live()) throw e;
+          c.wait('tải quá lâu – tải lại dòng này một lần nữa…');
+          await K.sleep(1500);
         }
-      }
       if (!row.uploaded()) throw new Error(`dòng “${it.name}” chưa hiện tập tin sau khi tải lên`);
       c.ok(`→ dòng “${it.name}”`);
     }
@@ -1060,7 +1445,71 @@
       await markDone('gt');
       c.ok('xong tác vụ Giấy tờ đính kèm');
     }
+    // (1.22.29) dòng giấy tờ của TB mà VBDLIS chưa chấm “Đã ký số” (tên dòng)
+    const gtChuaKy = (want) =>
+      want
+        .filter((it) => {
+          const r = one(gtNamed(it.name));
+          return !!r && r.hasFile() && kyOf(r) === false;
+        })
+        .map((it) => it.name);
+    let gtLaiKy = false;
+    // (1.22.32 – trang thật 03/12, TB 11132: “ĐƠN ĐĂNG KÝ” có sẵn bản CHƯA ký số, đính từ trước → Lưu kho bị từ chối. Bạn chọn “Xóa tệp cũ, tải bản ký”)
+    // “Xóa tệp” xóa NGAY trên máy chủ → chỉ bấm khi: đúng một dòng của TB, trang ghi chưa ký số, bản đã ký đọc được trong hàng chờ, mỗi dòng một lần
+    async function gtXoaCu(it, item) {
+      const c = C.step(`Giấy tờ đính kèm: dòng “${it.name}” có sẵn bản CHƯA ký số – xóa tệp cũ`);
+      const live = () => one(gtNamed(it.name));
+      const r = live();
+      if (!r || !r.hasFile() || kyOf(r) !== false) throw new Error(`dòng “${it.name}” vừa đổi – tiện ích không bấm “Xóa tệp”`);
+      const cu = +(st().bl4xoa || {})[it.k] || 0;
+      if (cu && !(+st().dat > cu)) throw new Error(`dòng “${it.name}” đã thay bản đã ký một lần mà VBDLIS vẫn ghi chưa ký số – tiện ích không xóa lần nữa; bạn xem`);
+      const truoc = r.tr.querySelector('input[name="laGiayToHoSoKyTruoc"]');
+      if (truoc && String(truoc.value || '').trim()) throw new Error(`dòng “${it.name}” là giấy tờ ký trước của VBDLIS – tiện ích không xóa; bạn tự thay bản đã ký rồi đổi TB sang Bước 4`);
+      if (!item || !/_signed|\.DDK|\.TBXN/i.test(item.name || '') || !(await K.bl.blob(item))) throw K.bl.wait(`không đọc được bản đã ký của dòng “${it.name}” trong hàng chờ – thả lại file đó`);
+      const nut = one([...r.tr.querySelectorAll(BTN)].filter((b) => shown(b) && own(b) && /^xoa (tep|tap tin)$/.test(btnText(b))));
+      if (!nut) throw new Error(`không thấy (đúng một) nút “Xóa tệp” của dòng “${it.name}” – bạn tự thay bản đã ký rồi đổi TB sang Bước 4`);
+      if (await dlgAny()) throw new Error('trang đang hiện hộp hỏi – tiện ích không bấm “Xóa tệp”');
+      await mustCv2('Xóa tệp');
+      await K.setMark(id, 'bl4xoa', { ...(st().bl4xoa || {}), [it.k]: Date.now() });
+      C.stopIf();
+      K.clickPage(nut);
+      // hộp “Bạn có thật sự muốn xóa tập tin này hay không?” Đồng ý / Không – đúng câu đó mới Đồng ý
+      const hoiXoa = () => {
+        const d = K.pageDialog();
+        return d && /that su muon xoa (tap tin|tep) nay/.test(dlgAll(d)) ? d : null;
+      };
+      let daDongY = false;
+      const t0 = Date.now();
+      while (Date.now() - t0 < 60000 * K.slowK()) {
+        C.stopIf();
+        const r2 = live();
+        if (r2 && !r2.hasFile() && !K.pageDialog()) {
+          c.ok('đã xóa – tải bản đã ký lên');
+          return;
+        }
+        if (!r2 && gtRows()) throw new Error(`“Xóa tệp” xong không còn thấy dòng “${it.name}” – tiện ích dừng, không bấm “Cập nhật”; bạn xem`);
+        const d = hoiXoa();
+        if (d && !daDongY) {
+          const ok = one(d.buttons.filter((b) => /^(dong y|co|ok)$/.test(btnText(b))));
+          if (!ok) throw new Error('hộp hỏi xóa tập tin không có (đúng một) nút Đồng ý – bạn xem');
+          daDongY = true;
+          ok.click();
+        } else if (!d && K.pageDialog()) await dlgOther('sau khi bấm “Xóa tệp”');
+        await K.sleep(400);
+      }
+      throw new Error(`đã bấm “Xóa tệp” mà dòng “${it.name}” vẫn còn tập tin – tiện ích không bấm lại; bạn xem`);
+    }
     async function taskGt(where0) {
+      // (1.22.14) kieuVy: không thêm dòng giấy tờ, không tải file – chỉ tích “Đã xử lý” (chuyển bước 5 cần đủ 5 tích)
+      if (kieuVy) {
+        if (gtWin()) {
+          await closeBox(gtWin(), 'Danh sách giấy tờ đính kèm hồ sơ', () => !gtWin());
+          await backToQt(() => !gtWin(), 'đóng cửa sổ Giấy tờ đính kèm');
+        }
+        if (isDone('gt')) return;
+        await tickRow(rowOf(await qtNow(), 'gt'), NAME.gt);
+        return markDone('gt');
+      }
       const want = wantRows();
       if (isDone('gt')) {
         if (gtWin()) await closeBox(gtWin(), 'Danh sách giấy tờ đính kèm hồ sơ', () => !gtWin());
@@ -1072,9 +1521,24 @@
           // file đã ký số phải đủ TRƯỚC khi đụng vào tác vụ (thiếu → TB chờ file, không ⏸)
           const fs = await signedOf();
           const lack = want.filter((it) => !itemOf(fs, it.k));
-          if (lack.length) throw lackErr(fs, lack);
+          if (lack.length) {
+            // (1.22.38) hàng chờ thiếu file: xem bảng giấy tờ trên VBDLIS MỘT lần (dấu bl4gtX) – đủ dòng, đủ tập tin đã ký, đã tích một cửa (đính từ trước,
+            // vd. trước khi nhập lại đơn) → xong, không cần file; chưa đủ → đóng (không lưu), TB chờ file như cũ
+            if (st().bl4gtX) throw lackErr(fs, lack);
+            await K.setMark(id, 'bl4gtX', Date.now());
+            await openTask('gt', 'Danh sách giấy tờ đính kèm hồ sơ', () => !!gtWin());
+            const c0 = C.step('Giấy tờ đính kèm: hàng chờ thiếu file – xem bản đã có trên VBDLIS');
+            await settle(gtRows, (r) => `${norm(r.name)}:${r.hasFile() ? 1 : 0}:${r.mot ? (r.mot.checked ? 1 : 0) : '-'}`, 'Danh sách giấy tờ đính kèm hồ sơ');
+            if (gtComplete(want) && !gtChuaKy(want).length) {
+              c0.ok('đủ dòng, đủ tập tin đã ký, đã tích một cửa – đã lưu từ trước, không cần file');
+              return gtFinish();
+            }
+            c0.ok(`trên VBDLIS chưa đủ (${want.filter((it) => !gtComplete([it])).length}/${want.length} dòng thiếu) – đóng (không lưu), chờ file`);
+            await closeBox(gtWin(), 'Danh sách giấy tờ đính kèm hồ sơ', () => !gtWin());
+            await backToQt(() => !gtWin(), 'đóng cửa sổ Giấy tờ đính kèm');
+            throw lackErr(fs, lack);
+          }
         }
-        await tickRow(rowOf(await qtNow(), 'gt'), NAME.gt);
         await openTask('gt', 'Danh sách giấy tờ đính kèm hồ sơ', () => !!gtWin());
         fresh = true;
       }
@@ -1085,7 +1549,22 @@
         'Danh sách giấy tờ đính kèm hồ sơ'
       );
       const p = pend('gt');
-      if (fresh && gtComplete(want)) {
+      const coSan = want.filter((it) => {
+        const r = one(gtNamed(it.name));
+        return !!r && r.hasFile();
+      }).length; // (1.22.29) dòng đã có tập tin từ trước khi tiện ích tải lên
+      // (1.22.32) dòng có sẵn tập tin CHƯA ký số (bản trên máy chủ) → thay bản đã ký ở mục 2. Cửa sổ mở dở → đóng (không lưu), mở lại từ Quy trình mới kết luận
+      const cuKy = coSan ? want.filter((it) => gtChuaKy([it]).length) : [];
+      if (cuKy.length && !fresh && !p) {
+        c.ok(`dòng ${cuKy.map((it) => `“${it.name}”`).join(', ')} chưa ký số – đóng (không lưu), mở lại để xem bản trên VBDLIS`);
+        await closeBox(gtWin(), 'Danh sách giấy tờ đính kèm hồ sơ', () => !gtWin());
+        await backToQt(() => !gtWin(), 'đóng cửa sổ Giấy tờ đính kèm');
+        return;
+      }
+      if (cuKy.length && fresh && p) await K.setMark(id, 'bl4P', null); // lần “Cập nhật” trước đã lưu bản chưa ký → được bấm lại sau khi thay
+      if (fresh && !cuKy.length && gtComplete(want)) {
+        const chua = gtChuaKy(want);
+        await K.setMark(id, 'bl4ky', { at: Date.now(), coSan, tai: 0, chua });
         c.ok(p ? 'mở lại thấy đủ dòng, đủ tập tin, đã tích một cửa – lần “Cập nhật” trước đã lưu' : 'đủ dòng, đủ tập tin, đã tích một cửa – đã lưu từ trước');
         return gtFinish();
       }
@@ -1107,13 +1586,13 @@
       }
       c.ok(`${rows0.length} dòng`);
       // 1. thêm dòng còn thiếu (gõ tên → “+”)
-      for (const it of want) if (!gtNamed(it.name).length) await gtAdd(it);
+      for (let v = 0; v < 2; v++) for (const it of want) if (!gtNamed(it.name).length) await gtAdd(it); // (1.22.33) lượt 2: trang nạp lại bảng có thể xóa dòng vừa thêm
       for (const it of want) {
         const n = gtNamed(it.name).length;
         if (n !== 1) throw new Error(n ? `bảng giấy tờ có ${n} dòng “${it.name}” – bạn xóa bớt dòng thừa (tiện ích không đoán)` : `không thấy dòng “${it.name}” sau khi thêm`);
       }
       // 2. tải file ĐÃ KÝ SỐ lên dòng chưa có tập tin
-      const need = want.filter((it) => !one(gtNamed(it.name)).hasFile());
+      const need = want.filter((it) => !one(gtNamed(it.name)).hasFile() || (fresh && cuKy.includes(it)));
       if (need.length) {
         const fs = await signedOf();
         const lack = need.filter((it) => !itemOf(fs, it.k));
@@ -1125,12 +1604,24 @@
         const armed = await K.send({ type: 'vbdlis-arm-file' });
         if (!armed || !armed.ok || !armed.result || !armed.result.ok)
           throw new Error(`không cài được phần đưa file vào trang (${(armed && armed.error) || 'lỗi không rõ'}) – bạn tự bấm “Tải lên” chọn file đã ký số`);
+        for (const it of need) if (one(gtNamed(it.name)).hasFile()) await gtXoaCu(it, itemOf(fs, it.k)); // (1.22.32)
         for (const it of need) await gtUpload(it, itemOf(fs, it.k));
-        const unsigned = want.filter((it) => {
-          const r = one(gtNamed(it.name));
-          return !!r && kyOf(r) === false;
-        });
-        if (unsigned.length) note(`⚠ cột “Đã ký số” chưa tích ở dòng ${unsigned.map((it) => `“${it.name}”`).join(', ')} – bạn xem file đã ký số chưa`);
+        // (1.22.29 – trang thật 03/12, TB 11125: file có chữ ký số hợp lệ mà Lưu kho báo “chưa được ký số”) dòng VỪA tải mà trang chưa chấm “Đã ký số”
+        // → đóng cửa sổ (không lưu), mở lại, tải lại MỘT lần
+        const moi = gtChuaKy(need);
+        if (moi.length && !gtLaiKy) {
+          gtLaiKy = true;
+          const ck = C.step('Giấy tờ đính kèm: cột “Đã ký số”');
+          await closeBox(gtWin(), 'Danh sách giấy tờ đính kèm hồ sơ', () => !gtWin());
+          await backToQt(() => !gtWin(), 'đóng cửa sổ Giấy tờ đính kèm');
+          ck.skip(`trang chưa chấm ${moi.length} dòng (${moi.join(', ')}) – đã đóng (không lưu), tải lại một lần nữa`);
+          return;
+        }
+      }
+      {
+        const chua = gtChuaKy(want);
+        await K.setMark(id, 'bl4ky', { at: Date.now(), coSan, tai: need.length, chua, ...(cuKy.length ? { thay: cuKy.map((it) => it.name) } : {}) });
+        if (chua.length) note(`⚠ cột “Đã ký số” chưa tích ở dòng ${chua.map((n) => `“${n}”`).join(', ')} – Lưu kho có thể bị VBDLIS từ chối`);
       }
       // 3. tích “Giấy tờ gửi về một cửa” các dòng MỚI (không đụng dòng có sẵn)
       {
@@ -1186,6 +1677,7 @@
         const lc = iLoai >= 0 ? cs[iLoai] : null;
         const sel = lc && lc.querySelector('select');
         const loai = !lc ? null : sel ? (sel.options[sel.selectedIndex] || {}).text || '' : cellVal(lc);
+        if (kieuVy) k = vyKind(loai) || vyKind(cs.filter((_, i) => i !== iFn).map((td) => td.textContent).join(' ')); // (1.22.14)
         return { tr, k, loai, edit: btn1(tr, /^chinh sua$/) };
       });
     }
@@ -1260,7 +1752,7 @@
       c2.ok();
     }
     // cửa sổ “Thông tin hồ sơ quét”: CHỈ đặt Loại giấy tờ (không ghi đè Mô tả / Tên giấy tờ – giữ “THÔNG BÁO THỬA tờ_thửa”) → Lưu
-    async function ttSave(loai) {
+    async function ttSave(loai, ten) {
       const w = ttWin();
       if (!w) throw new Error('cửa sổ “Thông tin hồ sơ quét” không còn mở');
       const sel = visIn('select[name="loaiHoSoQuet"]', w) || [...w.querySelectorAll('select')].find((s) => [...s.options].some((o) => sameName(o.text, loai)));
@@ -1273,6 +1765,17 @@
       }
       await K.sleep(300);
       if (sel.value !== opt.value) throw new Error(`chưa chọn được Loại giấy tờ “${loai}”`);
+      // (1.22.14) kieuVy – dòng mới: Mô tả, Tên giấy tờ = ten (như fillTthsq của Việt Yên)
+      if (ten) {
+        const o = ['moTa', 'tenGiayTo'].map((n) => visIn(`input[name="${n}"], textarea[name="${n}"]`, w)).filter(Boolean);
+        for (const el of o)
+          if (el.value !== ten) {
+            Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set.call(el, ten);
+            for (const ev of ['input', 'change']) el.dispatchEvent(new Event(ev, { bubbles: true }));
+          }
+        await K.sleep(250);
+        if (sel.value !== opt.value || o.some((el) => el.value !== ten)) throw new Error('chưa điền được Loại giấy tờ / Mô tả / Tên giấy tờ của cửa sổ “Thông tin hồ sơ quét”');
+      }
       const save = visIn('#btnLuuHoSoQuet', w) || btn1(w, /^luu$/);
       if (!save) throw new Error('không thấy nút “Lưu” của cửa sổ “Thông tin hồ sơ quét”');
       C.stopIf();
@@ -1321,6 +1824,37 @@
       await closeBox(w, 'Thông tin hồ sơ quét', () => !ttWin());
       c.skip('không biết của dòng nào – đã đóng (không lưu), làm theo bảng');
     }
+    // (1.22.29) VBDLIS từ chối Lưu kho vì tập tin chưa được chấm “Đã ký số” (KHÔNG lưu gì): Đồng ý, bỏ dấu đã bấm, đóng cửa sổ, báo đúng chữ của trang + dòng nào.
+    // Trước đây để hộp mở → 🤖 chạy lại, bấm “Cập nhật” lần 2 rồi báo “bấm 2 lần” – mất lý do thật
+    async function lkKySo(d) {
+      const cau = dlgShow(d);
+      const ok = soleOk(d);
+      const ky = st().bl4ky;
+      const chua = ky && Array.isArray(ky.chua) ? ky.chua : [];
+      const vi = `VBDLIS không nhận hồ sơ quét: “${cau}”${chua.length ? ` – dòng chưa có dấu “Đã ký số”: ${chua.join(', ')}` : ''}`;
+      if (!ok) throw new Error(`${vi} – hộp có câu hỏi / nhiều nút, bạn xem (tiện ích không bấm lại)`);
+      ok.click();
+      await K.waitUntil(() => !kySoDlg(), 5000, alive);
+      if (pend('lk')) await K.setMark(id, 'bl4P', null);
+      try {
+        await lkCloseAll();
+      } catch (e) {
+        C.stopIf();
+      }
+      // (1.22.32) đủ file đã ký của TB trong hàng chờ → làm lại Giấy tờ đính kèm MỘT lần (thay dòng chưa ký số), không ⏸
+      if (!kieuVy && !(+st().bl4gtL > (+st().dat || 0))) {
+        const fs = await signedOf();
+        if (wantRows().every((it) => itemOf(fs, it.k))) {
+          await K.setMark(id, 'bl4gtL', Date.now());
+          await K.setMark(id, 'bl4gt', null);
+          C.step('Lưu kho bị từ chối vì chưa ký số').skip('file đã ký của TB còn trong hàng chờ – mở lại Giấy tờ đính kèm, thay dòng chưa ký số');
+          const e = new Error(vi);
+          e.gtLai = true;
+          throw e;
+        }
+      }
+      throw new Error(`${vi} – thả lại file đã ký của TB vào bảng điền (lúc 🤖 tắt) rồi đổi TB sang Bước 4: 🤖 tự thay dòng chưa ký số`);
+    }
     async function lkWait(c, t0, recs0) {
       c.wait('đã bấm “Cập nhật”, chờ trang lưu (≈ 1 phút)…');
       let tw = Date.now();
@@ -1344,7 +1878,8 @@
             tw = Date.now();
             continue;
           }
-          if (KY_SO.test(t)) throw new Error('trang báo tập tin chưa được ký số khi Cập nhật hồ sơ quét – bạn xem (tiện ích không bấm lại)');
+          if (kieuVy && KY_SO.test(t)) await vyKySo(d, null); // (1.22.14)
+          if (KY_SO.test(t)) await lkKySo(d); // (1.22.29)
           const ok = soleOk(d);
           if (ok && /thanh cong/.test(t) && !ERR_W.test(t)) {
             ok.click();
@@ -1413,12 +1948,95 @@
       await markDone('lk');
       c.ok('xong tác vụ Lưu kho hồ sơ quét');
     }
+    // ----- (1.22.14) kieuVy: Lưu kho như Việt Yên (runScan của panel.js) -----
+    const vyLack = (what) => K.bl.wait(`${what} – thả file vào bảng điền`);
+    // trang báo tập tin chưa ký số: Đồng ý → bỏ file đó khỏi hàng chờ → đóng cửa sổ (không lưu) → TB chờ bản đã ký (không ⏸). item null: theo tên trong hộp
+    async function vyKySo(d, item) {
+      const ok = soleOk(d);
+      if (!ok) throw new Error('trang báo tập tin chưa được ký số – hộp có câu hỏi / nhiều nút: tiện ích không tự bấm, bạn xem');
+      const t = dlgAll(d);
+      const fs = await signedOf();
+      const it = item || (/\bddk\b/.test(t) ? fs.don : /tbxn/.test(t) ? fs.tbxn : null);
+      ok.click();
+      await K.waitUntil(() => !kySoDlg(), 5000, alive);
+      if (pend('lk')) await K.setMark(id, 'bl4P', null);
+      await lkCloseAll();
+      if (!it) throw new Error('trang báo tập tin hồ sơ quét chưa được ký số – không biết file nào, bạn xem');
+      await K.bl.unqueue([it]);
+      throw vyLack(`file ${it.name} chưa được ký số (trang báo), cần bản đã ký số`);
+    }
+    // cửa sổ Hồ sơ quét: Thêm tập tin 2 dòng (dòng có rồi thì bỏ qua) → Tải lên DDK, TBXN → Cập nhật
+    async function vyHsq() {
+      if (ttWin()) await closeBox(ttWin(), 'Thông tin hồ sơ quét', () => !ttWin()); // không rõ điền tới đâu → đóng (không lưu), thêm lại
+      if (chonWin()) await closeBox(chonWin(), 'Chọn file hồ sơ quét', () => !chonWin());
+      const rowsOf = (k) => (K.scanRows() || []).filter((y) => y.kind === k);
+      const fs = await signedOf();
+      const itemVy = (k) => (k === 'don' ? fs.don : fs.tbxn);
+      if (VY_ROWS.some((it) => !itemVy(it.k) && !rowsOf(it.k).some((y) => y.uploaded()))) {
+        await lkCloseAll();
+        throw vyLack(`thiếu ${fs.missing.join('; ')}`);
+      }
+      for (const it of VY_ROWS) {
+        C.stopIf();
+        if (rowsOf(it.k).length) continue;
+        const c = C.step(`Hồ sơ quét: thêm dòng “${it.name}”`);
+        const add = visIn('#btnAddFileHoSoQuet', hsqWin()) || btn1(hsqWin(), /^them tap tin$/);
+        if (!add) throw new Error('không thấy nút “Thêm tập tin” của cửa sổ Hồ sơ quét');
+        K.clickPage(add);
+        if (!(await K.waitUntil(() => !!ttWin(), 15000, alive))) throw new Error('bấm “Thêm tập tin” rồi mà chưa thấy cửa sổ “Thông tin hồ sơ quét”');
+        await K.sleep(300);
+        await ttSave(it.name, it.name);
+        if (!(await K.waitUntil(() => rowsOf(it.k).length > 0, 20000, alive))) throw new Error(`đã Lưu mà chưa thấy dòng “${it.name}” trong Danh sách tập tin`);
+        c.ok();
+      }
+      // móc đưa file đặt sẵn vào hộp chọn file của trang (như Giấy tờ đính kèm; app không cần – tự bấm)
+      if (VY_ROWS.some((it) => !rowsOf(it.k).every((y) => y.uploaded()))) {
+        const armed = await K.send({ type: 'vbdlis-arm-file' });
+        if (!armed || !armed.ok || !armed.result || !armed.result.ok) throw new Error(`không cài được phần đưa file vào trang (${(armed && armed.error) || 'lỗi không rõ'}) – bạn tự bấm “Tải lên” chọn file`);
+      }
+      for (const it of VY_ROWS) {
+        C.stopIf();
+        const rs = rowsOf(it.k);
+        if (rs.length !== 1) throw new Error(`Danh sách tập tin có ${rs.length} dòng “${it.name}” – tiện ích không đoán, bạn xem`);
+        const c = C.step(`Hồ sơ quét: tải lên ${it.k === 'don' ? 'DDK' : 'TBXN'}`);
+        if (rs[0].uploaded()) {
+          c.skip('dòng đã có tập tin');
+          continue;
+        }
+        const item = itemVy(it.k);
+        const file = item && (await K.bl.blob(item));
+        if (!file) throw new Error(`không đọc được file của dòng “${it.name}”`);
+        try {
+          await K.uploadScanRow(rs[0], file, c, C.stopIf);
+        } catch (e) {
+          if (e && e.kySoDlg) await vyKySo(e.kySoDlg, item);
+          throw e;
+        }
+        c.ok(`${item.name} → dòng “${it.name}”`);
+      }
+      const trong = VY_ROWS.filter((it) => !rowsOf(it.k).every((y) => y.uploaded()));
+      if (trong.length) throw new Error(`dòng ${trong.map((it) => `“${it.name}”`).join(', ')} chưa có tập tin – tiện ích không bấm “Cập nhật”`);
+      await lkSave(VY_ROWS);
+    }
+    // Lưu kho đã có hồ sơ quét đủ Đơn đăng ký + Thông báo xác nhận
+    const vyDu = (info) => {
+      const ks = [...info.box.querySelectorAll('.hosoquet-item .filehosoquet')].map((f) => vyKind(f.textContent));
+      return VY_ROWS.every((it) => ks.includes(it.k));
+    };
+    const vyFinish = async () => {
+      await unqueueAll();
+      return lkFinish();
+    };
     async function taskLk(where0) {
-      const want = wantRows();
+      const want = kieuVy ? VY_ROWS : wantRows(); // (1.22.14)
       if (isDone('lk')) return lkCloseAll();
       let where = where0;
       if (where === 'qt') {
-        await tickRow(rowOf(await qtNow(), 'lk'), NAME.lk);
+        // (1.22.14) kieuVy: đủ DDK + TBXN mới tích / mở tác vụ (thiếu → TB chờ file, không ⏸)
+        if (kieuVy && !pend('lk')) {
+          const fs = await signedOf();
+          if (fs.missing.length) throw vyLack(`thiếu ${fs.missing.join('; ')}`);
+        }
         await openTask('lk', NAME.lk, () => !!lkWin() || !!hsqWin());
         where = hsqWin() ? 'hsq' : 'luukho';
       }
@@ -1430,7 +2048,12 @@
         if (info.recs > base) {
           if (p) {
             c.ok(`có hồ sơ quét mới – lần “Cập nhật” lúc ${hhmm(p.at)} đã lưu`);
-            return lkFinish();
+            return kieuVy ? vyFinish() : lkFinish(); // (1.22.14)
+          }
+          // (1.22.14) như Việt Yên: hồ sơ đã có đủ 2 loại → không thêm hồ sơ quét thứ hai, làm tiếp
+          if (kieuVy && vyDu(info)) {
+            c.ok('hồ sơ đã có hồ sơ quét (Đơn đăng ký + Thông báo xác nhận) – không thêm nữa');
+            return vyFinish();
           }
           throw new Error(
             `Lưu kho đã có ${info.recs} hồ sơ quét (không do 🤖 bước 4 thêm) – tiện ích không thêm hồ sơ quét thứ hai; bạn xem: đúng hồ sơ quét của TB thì tự làm tiếp`
@@ -1453,9 +2076,34 @@
           c2.wait('chờ trang hiện nút “+” (Lưu kho đang tải thông tin đăng ký)…');
           await K.waitUntil(() => !!(plus = visIn('#btnAddHoSoQuet', lkBoxAny() || document) || visIn('#btnAddHoSoQuet')), 60000 * K.slowK(), alive);
         }
+        // (1.22.34 – trang thật 03/12, TB 9107) pháp lý lúc nãy trang báo “Không thể cập nhật…” (bl4plL) nên Lưu kho không có đơn nào → đóng Lưu kho (chưa thêm gì), làm lại
+        // pháp lý MỘT lần; vẫn không có đơn → ⏸ kèm đúng câu trang báo lúc cập nhật pháp lý
+        const plL = st().bl4plL;
+        if (!plus && plL && !st().bl4plOk && !(lkBoxAny() || document).querySelector('#lstDonDangKy .dondangky-item')) {
+          if (!(+plL.lai > (+st().dat || 0)) && !(+plL.sua > (+st().dat || 0))) {
+            c2.skip('Lưu kho chưa có đơn vì pháp lý chưa cập nhật được – đóng, làm lại Cập nhật dữ liệu pháp lý một lần');
+            await lkCloseAll();
+            await K.setMark(id, 'bl4plL', { ...plL, lai: Date.now() });
+            await K.setMark(id, 'bl4pl', null);
+            throw Object.assign(new Error('làm lại Cập nhật dữ liệu pháp lý'), { gtLai: true });
+          }
+          throw Object.assign(new Error(`Pháp lý chưa cập nhật được (đã thử lại) nên Lưu kho không có đơn – VBDLIS đòi: “${plL.loi || '?'}”${hanCau()}`), { khongDon: true });
+        }
+        // (1.22.34) danh sách đơn 0 đơn: trang nạp bằng MỘT lần gọi máy chủ lúc mở cửa sổ; 8699, 9585 vướng đúng chỗ này, mở lại thì qua → đóng (chưa thêm gì), mở lại một lần
+        if (!plus && !lkMoLai && !(lkBoxAny() || document).querySelector('#lstDonDangKy .dondangky-item')) {
+          lkMoLai = true;
+          c2.skip('Lưu kho chưa nạp được đơn nào – đóng (không lưu), mở lại một lần');
+          await lkCloseAll();
+          throw Object.assign(new Error('mở lại Lưu kho'), { gtLai: true });
+        }
+        const trV = st().bl4tr;
+        const viTr = trV ? `; đơn ở Nhập đăng ký cũng trống${trV.pl === 1 ? ', ô pháp lý đã tích sẵn' : ''} – hồ sơ chưa có đơn đăng ký nào trên VBDLIS, bạn xem` : '';
         if (!plus)
-          throw new Error(
-            `${Math.round(60 * K.slowK())} giây không thấy nút “+” của khung Thông tin hồ sơ quét (${donList()}${document.querySelector('#btnAddHoSoQuet') ? '; nút có mà đang ẩn' : ''})`
+          throw Object.assign(
+            new Error(
+              `${Math.round(60 * K.slowK())} giây không thấy nút “+” của khung Thông tin hồ sơ quét (${donList()}${document.querySelector('#btnAddHoSoQuet') ? '; nút có mà đang ẩn' : ''}${viTr})`
+            ),
+            { khongDon: !(lkBoxAny() || document).querySelector('#lstDonDangKy .dondangky-item') } // (1.22.27)
           );
         if (await dlgAny()) throw new Error('trang đang hiện hộp hỏi – tiện ích không bấm “+”');
         K.clickPage(plus);
@@ -1467,13 +2115,17 @@
         // không thì lần trước chưa lưu được → làm lại bên dưới (markP: tối đa 2 lần)
         if (lkRecs() > (p.recs0 || 0)) {
           C.step('Hồ sơ quét').ok(`lần “Cập nhật” lúc ${hhmm(p.at)} đã lưu`);
-          return lkFinish();
+          return kieuVy ? vyFinish() : lkFinish(); // (1.22.14)
         }
         if (K.pageWorking() || K.pageDialog()) {
           await lkWait(C.step('Hồ sơ quét: chờ trang lưu'), p.at, p.recs0 || 0);
-          return lkFinish();
+          return kieuVy ? vyFinish() : lkFinish(); // (1.22.14)
         }
       }
+      if (kieuVy) {
+        await vyHsq();
+        return vyFinish();
+      } // (1.22.14)
       if (ttWin()) await ttResume();
       await chonDo(want);
       for (const it of want) await hsqLoai(it);
@@ -1484,14 +2136,15 @@
     // =============== (5) Kết ISO (01/12 – Bắc Lũng: luôn tự Kết ISO như video, không theo ô “Tự Kết ISO” của Việt Yên) ===============
     const isoToast = (t0) => K.toastsSince(t0).some((t) => K.toastOk(t) && /ket iso/.test(t.text || ''));
     // Trạng thái “Đã kết ISO thành công” (ô chọn / nút tròn); không có ô Trạng thái → để mặc định
+    const isoLab = (w, inp) => {
+      const l = (inp.id && w.querySelector(`label[for="${CSS.escape(inp.id)}"]`)) || inp.closest('label');
+      if (l) return norm(l.textContent);
+      const nx = inp.nextSibling;
+      return norm((nx && nx.textContent) || '') || norm((inp.nextElementSibling && inp.nextElementSibling.textContent) || '');
+    };
     function isoPick(w) {
       const WANT = 'da ket iso thanh cong';
-      const labelOf = (inp) => {
-        const l = (inp.id && w.querySelector(`label[for="${CSS.escape(inp.id)}"]`)) || inp.closest('label');
-        if (l) return norm(l.textContent);
-        const nx = inp.nextSibling;
-        return norm((nx && nx.textContent) || '');
-      };
+      const labelOf = (inp) => isoLab(w, inp);
       const rads = [...w.querySelectorAll('input[type="radio"]')].filter((r) => labelOf(r).includes(WANT));
       if (rads.length === 1) {
         if (!rads[0].checked) rads[0].click();
@@ -1606,8 +2259,15 @@
         if (await dlgAny()) throw new Error('trang đang hiện hộp hỏi – tiện ích không bấm “Thực hiện” Kết ISO');
         const w = isoWin();
         if (!w) throw new Error('cửa sổ “Kết ISO” không còn mở');
-        C.step('Kết ISO: Trạng thái').ok(isoPick(w));
-        const go = btn1(w, /^thuc hien$/);
+        const g = kgq(); // (1.22.27)
+        if (g && !kgSo) {
+          // làm tiếp ở cửa sổ Kết ISO mở sẵn: chưa đọc số biên nhận của hồ sơ này → về Quy trình kiểm rồi mở lại
+          await closeBox(w, NAME.iso, () => !isoWin());
+          return backToQt(() => !isoWin(), 'đóng cửa sổ Kết ISO');
+        }
+        const ci = C.step(g ? 'Kết ISO: “Không giải quyết”' : 'Kết ISO: Trạng thái');
+        ci.ok(g ? await isoKgq(g) : isoPick(w));
+        const go = btn1(isoWin(), /^thuc hien$/);
         if (!go) throw new Error('không thấy (đúng một) nút “Thực hiện” của cửa sổ Kết ISO');
         await mustCv2('Thực hiện – Kết ISO');
         await markP('iso', WHAT);
@@ -1616,6 +2276,12 @@
         K.clickPage(go);
       }
       await isoWait(t0);
+      if (kgq()) {
+        try {
+          K.setEvt(`⚠ TB <b>${K.esc(id)}</b>: đã Kết ISO <b>“Không giải quyết”</b> – ${K.esc(kgq().loi)}. 🤖 chuyển tiếp rồi Trả hồ sơ.`, true);
+          K.log0(`⚠ TB ${id}: Kết ISO “Không giải quyết” – ${kgq().loi}`);
+        } catch (e) {}
+      }
     }
 
     // =============== (6) đủ 5 tích → Chuyển tiếp “5. Trả kết quả” (bảng có 1 người → chọn người đó) ===============
@@ -1634,6 +2300,192 @@
       await K.bl.forward(C, x, { step: 5 });
     }
 
+    // (1.22.20 – bạn 03/12: “chưa làm từng bước mà đã tích đã xử lý”) tích “Đã xử lý” các tác vụ ĐÃ LÀM XONG (có dấu) mà trang chưa tích; tác vụ chưa làm
+    // không đụng. Trước đây tích pháp lý / giấy tờ / lưu kho trước rồi mới mở (như video) – dừng giữa chừng là hồ sơ trông như đã xong
+    async function tichXong() {
+      for (const [k, kind] of [
+        ['don', 'nhap'],
+        ['pl', 'pl'],
+        ['gt', 'gt'],
+        ['lk', 'lk'],
+      ]) {
+        if (!isDone(k)) continue;
+        const r = rowOf(await qtNow(), kind);
+        if (r && r.chk && !r.chk.checked) await tickRow(r, NAME[k]);
+      }
+    }
+
+    // ===== (1.22.27 – bạn 03/12: “ở bước 4 mà làm mãi không được hãy tích hết vào rồi kết iso là không giải quyết và ghi rõ lỗi vào đó”) =====
+    // CHỈ khi lỗi của CHÍNH hồ sơ (trang nói rõ: thửa / đơn đã tồn tại, bị trùng, thế chấp, tranh chấp…; mọi thửa đã tồn tại) và đã thử LOI_MAX lần:
+    // tích 4 ô “Đã xử lý”, Kết ISO “Không giải quyết” + “Bỏ qua kiểm tra cập nhật pháp lý” + Ghi chú ghi lỗi → Chuyển tiếp → (bước 5) Trả hồ sơ.
+    // Lỗi mạng, trang chậm, thiếu file, lỗi tiện ích, câu không rõ: như cũ (⏸). Kết ISO khó rút lại nên:
+    //   • đã thấy pháp lý cập nhật xong (bl4plOk) hoặc đơn đã thành trống sau pháp lý → không bao giờ “Không giải quyết”
+    //   • phải đọc được Số biên nhận của hồ sơ đang mở và đúng TB
+    //   • 5 hồ sơ liền đều “Không giải quyết” (không hồ sơ nào xong bình thường, bạn không đổi tay TB nào ở giữa) → ⏸, có thể lỗi chung
+    // Dấu: bl4L { k, n, loi, at } số lần; bl4KG { k, n, loi, ghi, at } đã chốt “Không giải quyết”; bl4tr { at, pl } đơn trống, pl = ô pháp lý lúc đó (0 = chưa tích)
+    const LOI_MAX = 3;
+    const KG_LIEN = 5;
+    const KG_DON_TRONG = false; // đơn trống + Lưu kho 0 đơn: CHƯA thử được → để ⏸ (trang chậm cũng ra như vậy); thử xong mới đổi thành true
+    let lkMoLai = false; // (1.22.34) lượt này đã đóng / mở lại Lưu kho vì 0 đơn
+    let kgSo = false; // lượt này đã đọc đúng số biên nhận của hồ sơ
+    let donKq = '';
+    const kgq = () => (st().bl4KG && typeof st().bl4KG === 'object' ? st().bl4KG : null);
+    // câu trang báo nằm trong lỗi (hộp / thông báo của VBDLIS); lỗi do tiện ích tự nói → ''
+    const cauTrang = (e) => {
+      const m = String((e && e.message) || '');
+      const g = /\(hộp ghi: ([\s\S]*)\)\s*$/.exec(m) || /trang (?:hiện hộp|hỏi \/ báo|báo) “([^”]+)”/.exec(m);
+      return g ? clip(g[1].replace(/[×✕✖]/g, ' ').replace(/^\s*(thông báo|lỗi)\s*:?\s+/i, '').replace(/!(?=\S)/g, '! '), 200) : '';
+    };
+    const KY_THUAT =
+      /he thong|may chu|ket noi|\bmang\b|phien (lam viec|dang nhap)|dang nhap|thu lai|qua thoi gian|\b(co|gap|xay ra|bi) loi\b|ky so|khong co quyen|chua duoc (phan|cap) quyen|captcha|nguoi may|vui long|chua (nhap|chon)|bat buoc|khong gian/;
+    const laLoiHoSo = (s) => {
+      const t = norm(s);
+      if (!t || /lich su|tap tin|\bfile\b|\btep\b|giay to tuy than/.test(t)) return false;
+      if (/\b(thua|don dang ky|giay chung nhan)\b[^?]{0,80}\bda ton tai\b/.test(t)) return true;
+      return /\b(thua|to ban do|don dang ky|giay chung nhan|chu su dung|bien dong)\b/.test(t) && /\b(khong ton tai|bi trung|trung voi|the chap|tranh chap|ngan chan)\b/.test(t) && !KY_THUAT.test(t);
+    };
+    async function dungSo() {
+      const want = K.bl.soKey(K.bl.soOf(x));
+      let so = '';
+      try {
+        so = typeof K.bl.soHere === 'function' ? K.bl.soKey((await K.bl.soHere()) || '') : '';
+      } catch (e) {}
+      return !!want && so === want;
+    }
+    // đóng các cửa sổ tác vụ đang mở (KHÔNG lưu) → về Quy trình xử lý
+    async function veQt() {
+      for (let n = 0; n < 4 && (await dlgAny()); n++) {
+        try {
+          await dlgStep(AUTO_DLG, 'đóng cửa sổ');
+        } catch (e) {
+          C.stopIf();
+        }
+        await K.sleep(500);
+      }
+      if (await dlgAny()) throw new Error('trang còn hiện hộp hỏi / thông báo');
+      if (ttWin() || chonWin() || hsqWin() || lkWin()) await lkCloseAll();
+      if (gtWin()) await closeBox(gtWin(), NAME.gt, () => !gtWin());
+      if (plWin()) await closeBox(plWin(), NAME.pl, () => !plWin());
+      if (winOf(WIN.thua)) {
+        await closeTop(THUA_SRC, () => !winOf(WIN.thua), 'thửa đất');
+        await K.waitUntil(() => !!winOf(WIN.don) || !!K.qtModal(), 10000, alive);
+      }
+      if (winOf(WIN.don)) await donClose();
+      await backToQt(() => !gtWin() && !plWin() && !winOf(WIN.don) && !winOf(WIN.thua), 'đóng cửa sổ tác vụ');
+    }
+    // 5 hồ sơ bước 4 gần nhất đều “Không giải quyết” (tính từ lần bạn đổi tay Trạng thái gần nhất, trong 6 giờ). (1.22.30 – trang thật 03/12: 7593, 7703, 7711
+    // bị dừng oan) hồ sơ nào cập nhật pháp lý được (bl4plOk, kể cả đang chờ file) = trang không lỗi chung → đếm lại từ đó
+    const kgLien = () => {
+      const all = Object.values(S.stage || {}).filter((s) => s && typeof s === 'object');
+      const moc = Math.max(Date.now() - 6 * 3600 * 1000, ...all.map((s) => Math.max(+s.dat || 0, +s.bl4plOk || 0)));
+      const l = all.filter((s) => +s.bl4iso > moc).sort((a, b) => b.bl4iso - a.bl4iso).slice(0, KG_LIEN);
+      return l.length === KG_LIEN && l.every((s) => s.bl4KG);
+    };
+    // tác vụ k vừa lỗi: lỗi của hồ sơ → thử lại (true), đủ lần → chốt “Không giải quyết” (true); không phải → false (như cũ: ⏸)
+    async function loiHoSo(k, e) {
+      if (!e || e.blWait || e.captcha || S.stopReq || kgq() || st().bl4plOk || !['don', 'pl', 'lk'].includes(k)) return false;
+      let loi = '';
+      let them = 1;
+      let cau = '';
+      if (k === 'lk') {
+        const tr = st().bl4tr;
+        if (KG_DON_TRONG && e.khongDon && tr && tr.pl === 0) cau = loi = 'đơn đăng ký trống (không có chủ, không có thửa) nên không lưu kho hồ sơ quét được';
+      } else if (e.chac) {
+        loi = `Thửa đất đã tồn tại (cả ${e.hetThua} thửa của hồ sơ)`;
+        cau = `hệ thống VBDLIS báo “Thửa đất đã tồn tại” với cả ${e.hetThua} thửa của hồ sơ từ bước 2, đơn không có thửa nào`;
+        them = LOI_MAX;
+      } else if (k === 'don' && !st().bl4add && !['co', 'thieu'].includes(donKq)) return false;
+      else if (e.hetThua) {
+        loi = `Thửa đất đã tồn tại (cả ${e.hetThua} thửa của hồ sơ)`;
+        them = e.hetThua; // mỗi thửa trang đã từ chối một lần
+      } else {
+        const s = cauTrang(e);
+        if (laLoiHoSo(s)) loi = s;
+      }
+      if (!loi) return false;
+      const c0 = typeof C.cur === 'function' ? C.cur() : null;
+      if (c0 && c0.l && (c0.l.icon === '⏳' || c0.l.icon === '⏸')) c0.bad(clip(e.message, 220));
+      const L = st().bl4L;
+      const n = (L && L.k === k ? L.n || 0 : 0) + them;
+      await K.setMark(id, 'bl4L', { k, n, loi, at: Date.now() });
+      if (pend(k)) await K.setMark(id, 'bl4P', null); // trang đã báo lỗi rõ cho cú bấm đó → lần sau được bấm lại
+      const c = C.step(`Lỗi của hồ sơ ở “${NAME[k]}” – lần ${Math.min(n, LOI_MAX)}/${LOI_MAX}`);
+      try {
+        await veQt();
+      } catch (e2) {
+        C.stopIf();
+        c.bad(`chưa về được Quy trình xử lý (${clip((e2 && e2.message) || e2, 100)})`);
+        return false;
+      }
+      if (n < LOI_MAX) {
+        if (e.hetThua) await K.setMark(id, 'bl2bo', null); // thử lại từng thửa
+        c.skip(`“${loi}” – đóng cửa sổ (không lưu), làm lại`);
+        await pause(3000);
+        return true;
+      }
+      const het = (vi) => new Error(`“${loi}” (đã thử ${n} lần) – ${vi}, nên KHÔNG Kết ISO “Không giải quyết”; bạn xem`);
+      if (!(await dungSo())) throw het('không đọc được đúng Số biên nhận của hồ sơ đang mở');
+      if (k === 'pl') {
+        // pháp lý cập nhật xong thì đơn thành trống (1.22.4): “đã tồn tại” có thể do chính hồ sơ này đã cập nhật ở lần trước → xem lại đơn rồi mới chốt
+        c.skip(`“${loi}” – xem lại đơn trước khi chốt`);
+        await openTask('nhap', 'Nhập đơn đăng ký', () => !!winOf(WIN.don));
+        const kq = await donXem();
+        await donClose();
+        if (kq === 'trong') {
+          await K.setMark(id, 'bl4plOk', Date.now());
+          await markDone('pl');
+          C.step(NAME.pl).skip('đơn đã trống = pháp lý của hồ sơ này đã cập nhật từ lần trước – không phải lỗi, làm tiếp');
+          return true;
+        }
+        if (kq !== 'co') throw het('không thấy rõ thửa của TB trong đơn');
+        if (!(await dungSo())) throw het('không đọc được đúng Số biên nhận của hồ sơ đang mở');
+      }
+      if (kgLien()) throw het(`${KG_LIEN} hồ sơ vừa rồi đều đã “Không giải quyết”, có thể lỗi chung của trang (đúng là lỗi hồ sơ thì đổi Trạng thái TB này sang Bước 4, 🤖 làm tiếp)`);
+      const ghi = `Không giải quyết: bước “${NAME[k]}” – ${cau || `hệ thống VBDLIS báo “${loi}”`}${e.chac ? '' : `; đã thử ${n} lần không được`}.`;
+      await K.setMark(id, 'bl4KG', { k, n, loi, ghi, at: Date.now() });
+      C.step('Làm mãi không được').ok(`Kết ISO “Không giải quyết” – ${loi}`);
+      return true;
+    }
+    async function kgTich() {
+      for (const r of (await qtNow()).rows) if (r.chk && !r.chk.checked && K.qtKindOf(r) !== 'iso') await tickRow(r, r.name);
+    }
+    // cửa sổ Kết ISO: “Không giải quyết”, tích “Bỏ qua kiểm tra cập nhật pháp lý”, Ghi chú = lỗi; đọc lại đủ cả ba mới trả về
+    async function isoKgq(g) {
+      const oLab = (t, s) => [...((isoWin() || document.createElement('i')).querySelectorAll(`input[type="${t}"]`))].filter((r) => isoLab(isoWin(), r).includes(s));
+      const bam = async (t, s, ten) => {
+        const l = oLab(t, s);
+        if (l.length !== 1) throw new Error(`cửa sổ Kết ISO có ${l.length} ô “${ten}” – tiện ích không bấm “Thực hiện”`);
+        if (!l[0].checked) l[0].click();
+        await K.sleep(400);
+        const o = one(oLab(t, s));
+        if (o && !o.checked) {
+          const lb = (o.id && isoWin().querySelector(`label[for="${CSS.escape(o.id)}"]`)) || o.closest('label');
+          if (lb) lb.click();
+          await K.sleep(400);
+        }
+      };
+      await bam('radio', 'khong giai quyet', 'Không giải quyết');
+      await bam('checkbox', 'bo qua kiem tra cap nhat phap ly', 'Bỏ qua kiểm tra cập nhật pháp lý');
+      const oGhi = () => {
+        const w = isoWin();
+        const ts = w ? [...w.querySelectorAll('textarea')].filter(shown) : [];
+        return one(ts) || (w && fieldIn(w, 'ghi chu')) || null;
+      };
+      const ta = oGhi();
+      if (!ta) throw new Error('không thấy ô “Ghi chú” của cửa sổ Kết ISO – tiện ích không bấm “Thực hiện”');
+      const cu = String(ta.value || '').trim();
+      let v = !cu ? g.ghi : cu.includes(g.ghi) ? cu : `${cu}\n${g.ghi}`;
+      if (ta.maxLength > 0) v = v.slice(0, ta.maxLength);
+      if (ta.value !== v) K.setNative(ta, v);
+      await K.sleep(500);
+      const r = one(oLab('radio', 'khong giai quyet'));
+      const b = one(oLab('checkbox', 'bo qua kiem tra cap nhat phap ly'));
+      const t = oGhi();
+      const sai = [!(r && r.checked) && 'Trạng thái “Không giải quyết”', !(b && b.checked) && '“Bỏ qua kiểm tra cập nhật pháp lý”', !(t && norm(t.value) === norm(v)) && 'Ghi chú'].filter(Boolean);
+      if (sai.length) throw new Error(`cửa sổ Kết ISO chưa nhận ${sai.join(', ')} – tiện ích không bấm “Thực hiện”`);
+      return `“Không giải quyết”, tích “Bỏ qua kiểm tra cập nhật pháp lý”, Ghi chú: ${v}`;
+    }
+
     // ---------- điều phối: xem màn hình thật, làm tiếp từ đúng chỗ ----------
     C.setTb(x);
     if (typeof C.setTitle === 'function') C.setTitle(`TB ${id} – bước 4: hoàn tất hồ sơ (Xã Bắc Lũng)`);
@@ -1643,21 +2495,53 @@
       if (s.trk || s.xong) throw new Error(`TB ${id} đã ghi chuyển “5. Trả kết quả” / ✓ Xong mà trang vẫn hiện việc bước 4 – bạn kiểm tra trên VBDLIS`);
     }
     const RUN = { don: taskDon, pl: taskPl, gt: taskGt, lk: taskLk, iso: taskIso };
-    for (let i = 0; i < 16; i++) {
+    // (1.22.25 – trang thật 03/12, TB 9709) 🤖 bật lúc cửa sổ Lưu kho đang mở mà đơn / pháp lý / giấy tờ chưa xong (chưa có dấu) → trước đây làm Lưu kho
+    // luôn, “Chọn file hồ sơ quét” thiếu dòng GIẤY TỜ. Giờ đóng (không lưu) về Quy trình, làm đúng thứ tự. Đã bấm “Cập nhật” Lưu kho (bl4P lk) → làm tiếp như cũ
+    let lkVe = false;
+    const lkSom = () => !lkVe && !isDone('lk') && !pend('lk') && ['don', 'pl', 'gt'].find((k) => !isDone(k));
+    const VIEC = { thua: 'don', don: 'don', cndlpl: 'pl', gtdk: 'gt', luukho: 'lk', hsq: 'lk', chonfile: 'lk', tthsq: 'lk' };
+    // (1.22.27) làm tác vụ k ở màn hình w; lỗi của chính hồ sơ → thử lại / chốt “Không giải quyết” (vòng sau làm tiếp), lỗi khác → ném như cũ
+    let veHet = false; // (1.22.38) đã nhập lại đơn như bước 2 mà TB chưa về Bước 4 → dừng lượt này, lần sau theo màn hình
+    const lam = async (k, w) => {
+      try {
+        await RUN[k](w);
+      } catch (e) {
+        if (e && e.gtLai) return; // (1.22.32) vòng sau làm lại Giấy tờ đính kèm
+        if (e && e.veB2) {
+          if (!(st().don && st().ld && st().b4)) veHet = true;
+          return;
+        }
+        if (e && e.veLoi) throw e;
+        if (!(await loiHoSo(k, e))) throw e;
+      }
+    };
+    for (let i = 0; i < 24; i++) {
       C.stopIf();
+      if (veHet) return;
       let w = where();
       if (!w) {
         await K.waitUntil(() => !!where(), 5000, alive);
         w = where();
       }
       if (!w) throw new Error(`không thấy cửa sổ Quy trình xử lý / cửa sổ tác vụ bước 4 của hồ sơ${sig ? ` (${String(sig).split(':')[0]})` : ''} – tiện ích dừng`);
-      if (w === 'thua' || w === 'don') await taskDon(w);
-      else if (w === 'cndlpl') await taskPl(w);
-      else if (w === 'gtdk') await taskGt(w);
+      if (kgq() && !isDone('iso') && VIEC[w]) {
+        // (1.22.27) đã chốt “Không giải quyết” mà cửa sổ tác vụ còn mở → đóng (không lưu), về Quy trình Kết ISO
+        await veQt();
+      } else if (w === 'thua' || w === 'don') await lam('don', w);
+      else if (w === 'cndlpl') await lam('pl', w);
+      else if (w === 'gtdk') await lam('gt', w);
       else if (w === 'iso') await taskIso(w);
-      else if (w === 'luukho' || w === 'hsq' || w === 'chonfile' || w === 'tthsq') await taskLk(w);
+      else if (w === 'luukho' || w === 'hsq' || w === 'chonfile' || w === 'tthsq') {
+        const som = lkSom();
+        if (som) {
+          lkVe = true;
+          const c = C.step(`Lưu kho đang mở mà chưa xong “${NAME[som]}”`);
+          await lkCloseAll();
+          c.ok('đóng (không lưu), về Quy trình làm từ việc còn thiếu');
+        } else await lam('lk', w);
+      }
       else if (w === 'cho') {
-        if (!TASKS.every(isDone)) throw new Error('cửa sổ chọn người đang mở mà bước 4 chưa xong đủ 5 việc – tiện ích không chuyển tiếp; bạn đóng cửa sổ đó');
+        if (!TASKS.every(isDone) && !(kgq() && isDone('iso'))) throw new Error('cửa sổ chọn người đang mở mà bước 4 chưa xong đủ 5 việc – tiện ích không chuyển tiếp; bạn đóng cửa sổ đó');
         return K.bl.forward(C, x, { step: 5 });
       } else {
         if (await dlgAny()) {
@@ -1665,9 +2549,29 @@
           continue;
         }
         await soCheck();
+        // (1.22.18 – bạn 03/12: “các hồ sơ đang ở trạng thái kết iso thì hãy tích hết rồi chuyển tiếp rồi bấm lại trả hồ sơ”) Kết ISO đã tích trên trang →
+        // không làm lại đơn / pháp lý / giấy tờ / lưu kho: tích nốt các ô rồi Chuyển tiếp (Kết ISO là việc cuối – 🤖 chỉ làm khi 4 việc kia đã xong)
+        const isoQ = rowOf(await qtNow(), 'iso');
+        if (isoQ && isoQ.chk && isoQ.chk.checked) {
+          if (kgq() && !isDone('iso')) {
+            if (pend('iso')) await markDone('iso'); // 🤖 vừa Kết ISO “Không giải quyết”, trang đã tích
+            else await K.setMark(id, 'bl4KG', null); // bạn đã tự Kết ISO → bỏ dấu
+          }
+          C.step('Kết ISO đã tích').ok('tích nốt các ô còn lại, Chuyển tiếp');
+          return forward();
+        }
+        if (kgq()) {
+          if (isDone('iso')) return forward();
+          if (!(await dungSo())) throw new Error('không đọc được đúng Số biên nhận của hồ sơ đang mở – tiện ích không Kết ISO “Không giải quyết”; bạn xem');
+          kgSo = true;
+          await kgTich();
+          await taskIso('qt');
+          continue;
+        }
+        await tichXong();
         const k = TASKS.find((y) => !isDone(y));
         if (!k) return forward();
-        await RUN[k]('qt');
+        await lam(k, 'qt');
       }
     }
     throw new Error('bước 4 chạy quá nhiều vòng mà chưa xong – tiện ích dừng, bạn xem màn hình');

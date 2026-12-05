@@ -20,8 +20,9 @@
   const STT = 'Số thứ tự hồ sơ thủ tục đăng ký';
   // hộp “THÔNG BÁO – Bạn muốn lấy số thứ tự hồ sơ thủ tục đăng ký mới?” → Đồng ý: luật riêng, chỉ dùng ngay sau nút “…” (không “đồng ý hết”)
   const STT_RULE = { re: 'lay so thu tu ho so thu tuc dang ky moi', btn: ['Đồng ý'] };
-  // hộp báo thửa đã tồn tại (không phải hộp giấy tờ tùy thân) → tiện ích không tự trả lời, dừng để bạn xem
-  const THUA_TON_TAI = /^(?!.*giay to tuy than)(?=.*thua( |$))(?=.*(da ton tai|da co trong (he thong|co so du lieu|csdl)))/;
+  // hộp báo thửa đã tồn tại (không phải hộp giấy tờ tùy thân, không phải hộp hỏi “… đã tồn tại trong lịch sử, tiếp tục?”): thửa đã có trong dữ liệu của xã,
+  // bấm Lưu lại cũng không được → (1.22.22 – bạn 03/12: “Bỏ qua thửa đó”) Đồng ý, đóng cửa sổ thửa (không lưu), ghi dấu bl2bo, làm thửa kế tiếp
+  const THUA_TON_TAI = /^(?!.*giay to tuy than)(?!.*lich su)(?=.*thua( |$))(?=.*(da ton tai|da co trong (he thong|co so du lieu|csdl)))/;
   // cửa sổ cá nhân: các ô phần “chu” của bộ điền (Họ tên, Nam, Năm sinh, Số giấy tờ) + ô “Mã số định danh” (bộ điền chưa có ô này).
   // Mẫu không có dòng nào → mọi ô có dữ liệu điền như cũ; không theo mẫu tab Trường của Việt Yên
   const CA_SEC = {
@@ -33,7 +34,7 @@
     per: [{ titleKey: '', rows: [], extra: [{ key: 'maDinhDanh', label: 'Mã số định danh', nth: 0, kind: 'text' }] }],
   };
   // dấu bước 2 gắn với số biên nhận của hồ sơ (bl2so) – TB tiếp nhận lại (số mới) thì bỏ dấu của hồ sơ cũ
-  const MARKS = ['bl2stt', 'bl2ca', 'bl2ho', 'bl2hoN', 'bl2th', 'bl2lt', 'bl2htR', 'htClick'];
+  const MARKS = ['bl2stt', 'bl2sttN', 'bl2ca', 'bl2ho', 'bl2hoN', 'bl2th', 'bl2bo', 'bl2lt', 'bl2htR', 'bl2tr', 'htClick'];
 
   const pause = (ms) => new Promise((r) => setTimeout(r, ms));
   const shown = (el) => !!el && el.isConnected && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
@@ -147,6 +148,23 @@
     const w = rs.find((y) => y && (y.why || (y.seen && y.seen.length))) || {};
     return { ok: false, why: w.why || 'không chọn được', seen: w.seen || [] };
   }
+  // (1.22.24 – trang thật 03/12: TB 11249 vướng ở thửa thứ 8, TB 11257 ở cửa sổ cá nhân; các thửa trước chọn được) danh mục của trang có lúc rỗng GIỮA
+  // CHỪNG → nhờ trang tải lại danh mục, nghỉ 1,5 giây rồi chọn lại, tới 3 lần mới báo lỗi
+  async function thonPick(K, C, re, thon) {
+    let pk = null;
+    const vi = []; // (1.22.31) lý do từng lần – lần cuối hay khác lần đầu
+    for (let i = 0; i < 3; i++) {
+      if (i) {
+        C.stopIf();
+        if (K.bl.taiThon) await K.bl.taiThon();
+        await pause(1500);
+      }
+      pk = await pick(K, re, 'Tổ dân phố', thon, thon);
+      if (pk.ok) return pk;
+      vi.push(pickWhy(pk));
+    }
+    return { ...pk, seen: [], why: vi.filter((w, i) => vi.indexOf(w) === i).join('; lần sau: ') };
+  }
   const pickWhy = (pk) => `${safe(pk.why)}${pk.seen && pk.seen.length ? ` – thấy: ${pk.seen.slice(0, 5).map(safe).join(' | ')}` : ''}`;
   // ghi dấu `key` TRƯỚC cú bấm không làm lại được; bấm không được → trả lại dấu cũ
   async function markClick(K, x, key, v, click) {
@@ -177,7 +195,7 @@
     const d = await openDlg(K);
     if (!d) return false;
     if (thua && (d.titles || []).some((t, j) => THUA_TON_TAI.test(K.norm(`${t} ${(d.texts || [])[j] || ''}`))))
-      throw new Error('trang báo thửa đất đã tồn tại – tiện ích không tự trả lời hộp này; bạn xem trên VBDLIS rồi 🤖 làm tiếp');
+      throw Object.assign(new Error('trang báo “Thửa đất đã tồn tại” – bạn xem trên VBDLIS rồi 🤖 làm tiếp'), { daTon: true });
     await C.waitDialogs(c);
     return true;
   }
@@ -195,24 +213,56 @@
     }
     return false;
   }
+  // (1.22.16 – trang thật 03/12) cửa sổ hộ / cá nhân / thửa vừa hiện: trang còn đổ lại MỌI ô của cửa sổ (chờ nạp xong danh sách tỉnh, hẹn 0,5 giây
+  // một lần) – điền / bấm “+” trước lúc đó là bị xóa mất. Chờ ít nhất 1,5 giây, danh sách tỉnh đã có mục và ô địa chỉ 3 lần đọc không đổi
+  // (tới 8 giây, hết giờ vẫn làm tiếp – đọc lại trước khi Lưu). Cửa sổ không có 2 ô đó → chờ 1,2 giây
+  async function formReady(K, C, re) {
+    let last = null;
+    let same = 0;
+    for (const t0 = Date.now(); Date.now() - t0 < 8000 * K.slowK(); ) {
+      C.stopIf();
+      await pause(300);
+      const box = winEl(K, re);
+      if (!box) continue;
+      const tinh = box.querySelector('select.ddlTinhThanh, .ddlTinhThanh select, select[name="tinhThanh"]');
+      const dc = box.querySelector('[name="diaChiChiTiet"]');
+      if (!tinh && !dc) {
+        if (Date.now() - t0 >= 1200) return;
+        continue;
+      }
+      const sig = `${tinh ? tinh.options.length + '|' + tinh.value : ''}|${dc ? dc.value : ''}`;
+      same = sig === last ? same + 1 : 0;
+      last = sig;
+      if (Date.now() - t0 >= 1500 && same >= 3 && (!tinh || tinh.options.length > 1) && !K.pageWorking()) return;
+    }
+  }
   // sau khi bấm “Lưu” của cửa sổ from: chờ trang lưu xong – cửa sổ đóng, về cửa sổ back (hộp “Giấy tờ tùy thân đã tồn tại”… tiện ích trả lời,
   // hộp lạ chờ bạn). Cửa sổ không đóng 30 giây (không hộp, trang không “Đang xử lý…”) → dừng, KHÔNG bấm lại
   async function waitSaved(K, C, c, t0, from, back, what, thua) {
     let tAct = Date.now();
+    let trong = 0; // (1.22.16) lúc không thấy cửa sổ nào: trang đang đóng cửa sổ con rồi hiện lại cửa sổ cha – chờ tới 4 giây
     for (;;) {
       C.stopIf();
       await pause(300);
       if (await dialogs(K, C, c, thua)) {
         tAct = Date.now();
+        trong = 0;
         continue;
       }
       const k = tkey(K, await topWin(K, C));
       if (back.test(k)) return;
+      if (!k) {
+        trong = trong || Date.now();
+        if (Date.now() - trong < 4000 * K.slowK() || K.pageWorking()) continue;
+      } else trong = 0;
       if (!from.test(k)) throw new Error(`đã bấm “Lưu” ${what} mà trang không về cửa sổ trước đó (${k ? 'đang mở cửa sổ khác' : 'không còn cửa sổ nào'}) – tiện ích dừng`);
       if (K.pageWorking()) tAct = Date.now();
       else if (Date.now() - tAct > 30000 * K.slowK()) {
         const bad = K.toastsSince(t0).find(K.toastBad);
-        throw new Error(`đã bấm “Lưu” ${what} nhưng cửa sổ chưa đóng${bad ? ` (trang báo “${safe(bad.raw)}”)` : ' (trang báo thiếu ô?)'} – 🤖 không bấm lại`);
+        // (1.22.33) ô trang tô đỏ (jQuery validate, không có câu báo): ghi tên ô, không ghi giá trị
+        const w = winEl(K, from);
+        const doO = w ? [...new Set([...w.querySelectorAll('input.error, select.error, textarea.error')].map((el) => el.name || el.id).filter(Boolean))].slice(0, 6).join(', ') : '';
+        throw Object.assign(new Error(`đã bấm “Lưu” ${what} nhưng cửa sổ chưa đóng${bad ? ` (trang báo “${safe(bad.raw)}”)` : doO ? ` (trang tô đỏ ô: ${doO})` : ' (trang báo thiếu ô?)'} – 🤖 không bấm lại`), { chuaDong: !bad });
       }
     }
   }
@@ -409,12 +459,20 @@
       // lần trước đã bấm “…”: hộp hỏi còn mở → Đồng ý; trang đang điền số → chờ; vẫn trống → KHÔNG bấm lại
       c.wait(`đã bấm “…” lúc ${hhmm(m)} – xem trang đã điền số chưa…`);
       v = await sttWait(K, C, c, read, 8000);
-      if (!v)
+      if (v) {
+        c.ok(`đã có số ${v}`);
+        return true;
+      }
+      // (1.22.17 – 03/12: 7 TB bấm “…” rồi dừng ở “+” Chủ hộ, đơn chưa lưu nên mở lại ô trống) đơn CHƯA từng lưu → số lần trước không nằm trong đơn nào:
+      // bấm lấy số mới, tới 3 lần mỗi hồ sơ. Đơn đã bấm Lưu mà ô trống → vẫn dừng như cũ
+      const s0 = stOf(K, x);
+      const nB = +s0.bl2sttN || 1;
+      if (nB >= 3 || s0.bl2lt || s0.htClick)
         throw new Error(
-          `đã bấm “…” lấy số thứ tự hồ sơ lúc ${hhmm(m)} mà ô vẫn trống – mỗi lần bấm VBDLIS cấp một số mới nên tiện ích không bấm lại: bạn tự bấm “…” → Đồng ý (hoặc gõ số) rồi 🤖 làm tiếp`
+          `đã bấm “…” lấy số thứ tự hồ sơ ${nB} lần (lần cuối ${hhmm(m)}) mà ô vẫn trống – tiện ích không bấm nữa: bạn tự bấm “…” → Đồng ý (hoặc gõ số) rồi 🤖 làm tiếp`
         );
-      c.ok(`đã có số ${v}`);
-      return true;
+      await K.setMark(x.tb, 'bl2sttN', nB + 1);
+      c.wait(`đơn lần trước chưa lưu, ô số còn trống – lấy số lần ${nB + 1}`);
     }
     await dialogs(K, C, c);
     await mustCv2(K, 'bấm “…” lấy số thứ tự');
@@ -424,7 +482,23 @@
     if (!okOf(rs)) throw new Error(`không bấm được nút “…” cạnh ô ${STT} (${whyOf(rs) || 'không thấy nút'})`);
     c.wait('đã bấm “…” – chờ hộp hỏi lấy số thứ tự mới…');
     v = await sttWait(K, C, c, read, 20000);
-    if (!v) throw new Error('đã bấm “…” lấy số thứ tự mà ô vẫn trống (20 giây) – tiện ích không bấm lại, bạn xem trang');
+    // (1.22.31 – trang thật 03/12: 8459, 9641 bấm “…” một lần không ra số là ⏸) như luật 1.22.17: đơn CHƯA lưu, ô vẫn trống → bấm lại ngay, tới 3 lần mỗi hồ sơ
+    for (let nB = +stOf(K, x).bl2sttN || 1; !v && nB < 3 && !stOf(K, x).bl2lt && !stOf(K, x).htClick; ) {
+      c.wait(`bấm “…” rồi 20 giây ô số vẫn trống – bấm lại lần ${nB + 1}`);
+      await pause(3000);
+      C.stopIf();
+      await dialogs(K, C, c);
+      v = (await read()) || '';
+      if (v) break;
+      await mustCv2(K, 'bấm “…” lấy số thứ tự');
+      await K.setMark(x.tb, 'bl2sttN', ++nB);
+      const r2 = await markClick(K, x, 'bl2stt', Date.now(), () =>
+        K.act('blClickNear', { scope: 'modal', win: DON_RE.source, label: STT, sym: ['…', '...'], icon: ['fa-ellipsis-h'] })
+      );
+      if (!okOf(r2)) break;
+      v = await sttWait(K, C, c, read, 20000);
+    }
+    if (!v) throw new Error(`đã bấm “…” lấy số thứ tự ${+stOf(K, x).bl2sttN || 1} lần mà ô vẫn trống – bạn tự bấm “…” → Đồng ý (hoặc gõ số), rồi đổi TB sang Bước 2`);
     c.ok(`đã lấy số ${v}`);
     return true;
   }
@@ -481,15 +555,50 @@
     chk('Địa chỉ chi tiết (chưa có thôn)', itemOf(K, items, 'diaChi'), (s) => K.norm(s).includes(K.norm(thon)));
     if (lech.length) throw new Error(`cửa sổ cá nhân: ô ${lech.join(', ')} chưa đúng dữ liệu TB – tiện ích không bấm Lưu`);
   }
+  // (1.22.16) không bấm được “+”: tả ngắn khối Chủ hộ trên trang (tên lớp / chú thích nút – không có dữ liệu người) để sửa không cần ảnh chụp
+  function taChuHo(K) {
+    const box = winEl(K, HO_RE);
+    if (!box) return 'không đọc được cửa sổ hộ';
+    const ks = [...box.querySelectorAll('[data-title]')].filter(shown).map((e) => `${e.getAttribute('data-title')}:${e.querySelectorAll('a, button').length} nút`);
+    const bs = [...box.querySelectorAll('a[name], a[title], button[title]')].filter(shown).map((e) => e.getAttribute('name') || e.getAttribute('title') || e.getAttribute('data-original-title') || '');
+    return safe(`khối: ${ks.slice(0, 4).join(', ') || 'không'}; nút: ${bs.filter(Boolean).slice(0, 6).join(', ') || 'không'}`);
+  }
   // cửa sổ hộ → nút “+” cạnh Chủ hộ → cửa sổ “Thông tin cá nhân”: Họ tên, Nam, Năm sinh, Số giấy tờ, Mã số định danh = CCCD (mặc định sẵn của
   // trang giữ nguyên; không điền Ngày sinh / Ngày cấp / Ngày hết hạn) → Tổ dân phố = thôn (trang tự ghi Địa chỉ chi tiết) → đọc lại → Lưu →
   // hộp “Giấy tờ tùy thân đã tồn tại” → Đồng ý → về cửa sổ hộ. Trả giờ bấm Lưu
   async function caNhan(K, C, x, p, cccd) {
     let c = C.step('Chủ hộ: nút “+” → cửa sổ cá nhân');
+    await formReady(K, C, HO_RE);
     await dialogs(K, C, c);
-    const rs = await K.act('blClickNear', { scope: 'modal', win: HO_RE.source, label: 'Chủ hộ', sym: ['+'], icon: ['fa-plus', 'fa-plus-circle'], title: 'Thêm' });
-    if (!okOf(rs)) throw new Error(`không bấm được nút “+” cạnh Chủ hộ (${whyOf(rs) || 'không thấy nút'})`);
+    // (1.22.17) bộ điền không thấy → tìm thẳng nút “+” của khối Chủ hộ theo mã trang (a[name=addcanhan] trong khối data-title “Chủ hộ”), đúng một nút mới bấm
+    const nutThem = () => {
+      const box = winEl(K, HO_RE);
+      const bs = box
+        ? [...box.querySelectorAll('a[name="addcanhan"], button[name="addcanhan"]')].filter((b) => {
+            const k = b.closest('[data-title]');
+            return shown(b) && !b.classList.contains('disabled') && !!k && keyOf(K, k.getAttribute('data-title')) === 'chu ho';
+          })
+        : [];
+      return bs.length === 1 ? bs[0] : null;
+    };
+    // chưa thấy nút (trang đang dựng khối Chủ hộ) → thử lại tới 6 giây; chỉ bấm MỘT lần
+    let rs = null;
+    for (const t0 = Date.now(); ; ) {
+      rs = await K.act('blClickNear', { scope: 'modal', win: HO_RE.source, label: 'Chủ hộ', sym: ['+'], icon: ['fa-plus', 'fa-plus-circle'], title: 'Thêm' });
+      if (okOf(rs) || Date.now() - t0 > 6000 * K.slowK()) break;
+      const nut = HO_RE.test(tkey(K, await topWin(K, C))) ? nutThem() : null;
+      if (nut) {
+        K.clickPage(nut);
+        rs = [{ ok: true, n: 1, btn: 'addcanhan' }];
+        break;
+      }
+      C.stopIf();
+      await pause(700);
+      await dialogs(K, C, c);
+    }
+    if (!okOf(rs)) throw new Error(`không bấm được nút “+” cạnh Chủ hộ (${whyOf(rs) || 'không thấy nút'}; ${taChuHo(K)})`);
     if (!(await waitWin(K, C, c, CA_RE, 15000))) throw new Error('đã bấm “+” cạnh Chủ hộ mà 15 giây chưa thấy cửa sổ “Thông tin cá nhân”');
+    await formReady(K, C, CA_RE);
     c.ok();
     c = C.step('Cửa sổ cá nhân: Họ tên, Nam, Năm sinh, Số giấy tờ, Mã số định danh');
     const v = { hoTen: String(p.hoTen).trim(), namSinh: namSinhOf(p), gioiTinhNam: K.norm(p.gioiTinh) === 'nam', soGiayTo: cccd, maDinhDanh: cccd };
@@ -509,7 +618,7 @@
     c = C.step('Cửa sổ cá nhân: Tổ dân phố');
     const thon = K.bl.thon(x);
     await dialogs(K, C, c);
-    const pk = await pick(K, CA_RE, 'Tổ dân phố', thon, thon);
+    const pk = await thonPick(K, C, CA_RE, thon);
     if (!pk.ok) throw new Error(`không chọn được Tổ dân phố “${thon}” (${pickWhy(pk)})`);
     c.ok(pk.picked || thon);
     c = C.step('Cửa sổ cá nhân: đọc lại, Lưu');
@@ -643,7 +752,7 @@
     out.push('Thời hạn SD');
     out.push(await nguonGocPick(K, C, c));
     await dialogs(K, C, c, true);
-    const pk = await pick(K, THUA_RE, 'Tổ dân phố', thon, thon);
+    const pk = await thonPick(K, C, THUA_RE, thon);
     if (!pk.ok) throw new Error(`không chọn được Tổ dân phố “${thon}” (${pickWhy(pk)})`);
     out.push(`Tổ dân phố ${pk.picked || thon}`);
     return out.join(' · ');
@@ -687,6 +796,65 @@
   // Nguồn gốc đất, Tổ dân phố → đọc lại → Lưu → cây đơn có “<thửa> (<tờ>)”. Đã có → bỏ qua; lần trước đã bấm Lưu mà cây chưa có → chờ cây
   // nạp xong, vẫn chưa có thì làm lại (tối đa 2 lần). true = vừa thêm
   async function thua(K, C, x, i) {
+    try {
+      return await thua1(K, C, x, i);
+    } catch (e) {
+      if (!e || !e.daTon) throw e;
+      return boThua(K, C, x, x.thua[i], e);
+    }
+  }
+  const thuaKey = (t) => `${String(t.soTo).trim()}_${String(t.soThua).trim()}`;
+  const daBo = (K, x, t) => !!(stOf(K, x).bl2bo || {})[thuaKey(t)];
+  // (1.22.23 – bạn 03/12: “Tạm hoãn TB đó”) MỌI thửa của TB đều “đã tồn tại” → dừng ở đây (🤖 ⏸ TB, đóng đơn): không Lưu thông tin đăng ký, không Hoàn tất,
+  // không chuyển lãnh đạo một đơn không có thửa. Muốn thử lại: đổi tay ô Trạng thái sang Bước 2 / Bước 4 (bỏ dấu bl2bo)
+  const loiHet = (n, m) => Object.assign(new Error(m), { hetThua: n }); // (1.22.27) bước 4 nhận ra lỗi này
+  const trungHet = (K, x) => !!(x.thua || []).length && x.thua.every((t) => daBo(K, x, t));
+  // (1.22.28 – bạn 03/12: “cái bước 2 mà thửa trùng hết thì tích đã xử lý hết và chuyển tiếp cho lãnh đạo”, thay “Tạm hoãn TB đó”) bước 2: không báo lỗi nữa –
+  // ghi dấu bl2tr { at, n }, đóng đơn (không Lưu thông tin đăng ký, không Hoàn tất) → tichHet → chuyển lãnh đạo. hetThua (báo lỗi) chỉ còn dùng ở bước 4
+  async function trungVe(K, C, x) {
+    C.step('Thửa của đơn').skip(`cả ${x.thua.length} thửa trang đều báo “Thửa đất đã tồn tại” – đóng đơn (không lưu), tích hết “Đã xử lý”, chuyển lãnh đạo`);
+    await K.setMark(x.tb, 'bl2tr', { at: Date.now(), n: x.thua.length });
+    return backQt(K, C, 0);
+  }
+  async function tichHet(K, C) {
+    for (let n = 0; n < 6; n++) {
+      const r = (await qtCv(K, C)).rows.find((y) => y.chk && !y.chk.checked);
+      if (!r) return;
+      const c = C.step(`Tích “Đã xử lý” – ${r.name}`);
+      if (!C.tickQt) throw new Error(`ô “Đã xử lý” của ${r.name} chưa tích – bạn tích tay rồi 🤖 làm tiếp`);
+      c.ok(await C.tickQt(r));
+      await K.sleep(500);
+    }
+    throw new Error('tích “Đã xử lý” rồi mà Quy trình vẫn còn ô chưa tích – tiện ích không chuyển lãnh đạo, bạn xem');
+  }
+  function hetThua(K, C, x) {
+    const l = x.thua || [];
+    if (!trungHet(K, x)) return;
+    C.step('Thửa của đơn');
+    throw loiHet(l.length,
+      `cả ${l.length} thửa của TB ${x.tb} trang đều báo “Thửa đất đã tồn tại” – đơn không có thửa nào nên 🤖 không lưu đơn, không chuyển lãnh đạo; bạn xem trên VBDLIS thửa đang ở hồ sơ nào (muốn 🤖 thử lại: đổi ô Trạng thái sang đúng bước của hồ sơ – Bước 2 hoặc Bước 4)`
+    );
+  }
+  // (1.22.22) trang báo “Thửa đất đã tồn tại”: Đồng ý hộp báo, đóng cửa sổ thửa KHÔNG lưu, ghi dấu bl2bo (lần sau không thử lại). false = không thêm
+  async function boThua(K, C, x, t, e) {
+    const c = C.step(`Thửa ${t.soThua} tờ ${t.soTo}: bỏ qua`);
+    c.wait('trang báo “Thửa đất đã tồn tại” – đóng cửa sổ thửa (không lưu)…');
+    const rule = { re: 'thua.*da ton tai|thua.*da co trong', btn: ['Đồng ý', 'OK', 'Đóng'] };
+    for (let n = 0; n < 5 && (await openDlg(K)); n++) {
+      C.stopIf();
+      if (!okOf(await K.act('answerDialog', { rules: [rule], learned: [] }))) await C.waitDialogs(c);
+      await pause(600);
+    }
+    if (await openDlg(K)) throw e;
+    if (THUA_RE.test(tkey(K, await topWin(K, C)))) {
+      if (!okOf(await K.act('closeTop', { win: THUA_RE.source }))) throw e;
+    }
+    if (!(await waitWin(K, C, c, DON_RE, 15000))) throw e;
+    await K.setMark(x.tb, 'bl2bo', { ...(stOf(K, x).bl2bo || {}), [thuaKey(t)]: Date.now() });
+    c.skip('trang báo “Thửa đất đã tồn tại” – không thêm thửa này, làm tiếp');
+    return false;
+  }
+  async function thua1(K, C, x, i, lai) {
     const t = x.thua[i];
     const tv = { soThua: String(t.soThua).trim(), soTo: String(t.soTo).trim() };
     const tk = `${tv.soTo}_${tv.soThua}`;
@@ -700,7 +868,13 @@
       c.skip('đã có trong đơn');
       return false;
     }
-    const m = (stOf(K, x).bl2th || {})[tk];
+    if (daBo(K, x, t)) {
+      c.skip('đã bỏ qua lần trước (trang báo “Thửa đất đã tồn tại”)');
+      return false;
+    }
+    // (1.22.22) dấu Lưu của bản trước (không có v): bản đó dừng ở hộp “đã tồn tại” rồi đếm thành “lưu hụt” → không tính, thử lại
+    const m0 = (stOf(K, x).bl2th || {})[tk];
+    const m = m0 && !m0.v ? { ...m0, n: 0 } : m0;
     if (m) {
       c.wait(`lần trước đã bấm “Lưu” thửa này lúc ${hhmm(m.at)} – chờ đơn nạp xong rồi xem lại…`);
       const h = await settled(K, C, onTree);
@@ -725,7 +899,26 @@
       r = await fillWin(K, 'thua', { ...tv, dienTich: a });
     }
     if (!r.f) throw new Error(r.err || 'không mở được cửa sổ thửa');
-    const bad = badOf(r.f);
+    let bad = badOf(r.f);
+    // (1.22.16) trang đổ lại ô lúc cửa sổ vừa mở có thể xóa số vừa điền → chờ xong, đọc lại, thiếu thì điền lại (tới 3 lần)
+    for (let n = 0; n < 3; n++) {
+      await formReady(K, C, THUA_RE);
+      await dialogs(K, C, c, true);
+      const items = await scanWin(K, THUA_RE);
+      if (!items) throw new Error('cửa sổ thửa không còn nằm trên cùng');
+      const sai = (k, ok) => {
+        const it = itemOf(K, items, k);
+        return !!it && !ok(valOf(it));
+      };
+      const lai = sai('soThua', (s) => idNorm(s) === idNorm(tv.soThua)) || sai('soTo', (s) => idNorm(s) === idNorm(tv.soTo)) || sai('dienTich', (s) => Math.abs(pageNum(s) - Number(a)) < 1e-6);
+      if (!lai && !bad.length) break;
+      if (n === 2) break;
+      c.wait('trang vừa đổ lại ô của cửa sổ – điền lại…');
+      r = await fillWin(K, 'thua', { ...tv, dienTich: a });
+      await noOpen(K, r.f, THUA_RE, 'cửa sổ thửa');
+      if (!r.f) throw new Error(r.err || 'không điền lại được cửa sổ thửa');
+      bad = badOf(r.f);
+    }
     if (bad.length) throw new Error(`cửa sổ thửa chưa điền được: ${bad.join('; ')}`);
     c.ok(`Số thửa, Số tờ, Diện tích ${a} m²`);
     const thon = K.bl.thon(x);
@@ -736,11 +929,20 @@
     await dialogs(K, C, c, true);
     await mustCv2(K, 'bấm “Lưu” cửa sổ thửa');
     const t0 = Date.now();
-    const m2 = { ...(stOf(K, x).bl2th || {}), [tk]: { at: t0, n: ((m && m.n) || 0) + 1 } };
+    const m2 = { ...(stOf(K, x).bl2th || {}), [tk]: { at: t0, n: ((m && m.n) || 0) + 1, v: 22 } };
     const rs = await markClick(K, x, 'bl2th', m2, () => K.act('clickBtn', { texts: ['Lưu'], inModal: true, win: THUA_RE.source }));
     if (!okOf(rs)) throw new Error(`không bấm được “Lưu” của cửa sổ thửa (${whyOf(rs) || 'không thấy nút'})`);
     c.wait('đã bấm “Lưu”, chờ trang lưu…');
-    await waitSaved(K, C, c, t0, THUA_RE, DON_RE, 'cửa sổ thửa', true);
+    try {
+      await waitSaved(K, C, c, t0, THUA_RE, DON_RE, 'cửa sổ thửa', true);
+    } catch (e) {
+      // (1.22.33 – trang thật 03/12, TB 8536) trang không báo gì, cửa sổ vẫn mở 30 giây: đóng (không lưu), xem cây đơn rồi làm lại thửa này MỘT lần (có trong đơn rồi thì bỏ qua)
+      if (!e || !e.chuaDong || lai) throw e;
+      c.wait('bấm “Lưu” mà cửa sổ thửa không đóng – đóng cửa sổ (không lưu), xem lại đơn rồi làm lại thửa này một lần…');
+      if (!okOf(await K.act('closeTop', { win: THUA_RE.source })) || !(await waitWin(K, C, c, DON_RE, 15000, true))) throw e;
+      c.skip('cửa sổ thửa không đóng – đã đóng (không lưu), làm lại');
+      return thua1(K, C, x, i, true);
+    }
     if ((await settled(K, C, onTree)) !== true) throw new Error('đã lưu thửa mà cây “Thửa đất và tài sản” của đơn chưa có thửa này – bạn xem trên VBDLIS');
     c.ok('đã vào đơn');
     return true;
@@ -752,8 +954,10 @@
     const c = C.step('Đối chiếu đơn với dữ liệu');
     const cccd = K.digitsOf(x.chu[0].soGiayTo);
     const miss = [];
+    const bo = x.thua.filter((t) => daBo(K, x, t)); // (1.22.22) thửa trang báo đã tồn tại – bạn chọn bỏ qua
     if ((await hoOnTree(K, cccd)) !== true) miss.push('hộ gia đình (chủ hộ)');
     for (const t of x.thua) {
+      if (bo.includes(t)) continue;
       const tv = { soThua: String(t.soThua).trim(), soTo: String(t.soTo).trim() };
       if ((await thuaOnTree(K, tv)) !== true) miss.push(`thửa ${tv.soThua} tờ ${tv.soTo}`);
     }
@@ -771,7 +975,9 @@
       : 0;
     const extra = [chuLa && `${chuLa} chủ sử dụng khác`, thuaLa && `${thuaLa} thửa không có trong dữ liệu TB`].filter(Boolean);
     if (extra.length && C.log) C.log('⚠', 'warn', K.esc(`Đơn có thêm ${extra.join(', ')} – tiện ích vẫn lưu đơn; bạn xem lại`));
-    c.ok(`hộ gia đình + ${x.thua.length} thửa đã có trong đơn`);
+    if (bo.length && C.log)
+      C.log('⚠', 'warn', K.esc(`TB ${x.tb}: bỏ qua ${bo.length}/${x.thua.length} thửa trang báo “đã tồn tại” (${bo.map((t) => `thửa ${t.soThua} tờ ${t.soTo}`).join(', ')})`));
+    c.ok(`hộ gia đình + ${x.thua.length - bo.length} thửa đã có trong đơn${bo.length ? `, bỏ qua ${bo.length} thửa đã tồn tại` : ''}`);
   }
   // bấm một nút của cửa sổ đơn rồi chờ câu báo thành công (hộp đã biết → trả lời, hộp lạ → chờ bạn); dấu `mark` ghi TRƯỚC khi bấm
   async function press(K, C, x, label, stage, okRe, okSay, mark) {
@@ -821,7 +1027,8 @@
     await mustCv2(K, 'bấm “Hoàn tất”');
     await press(K, C, x, 'Hoàn tất', 'don', /luu don dang ky thanh cong/, 'Lưu đơn đăng ký thành công', 'htClick');
     K.markStage(id, 'don', 'auto');
-    K.setEvt(`✓ TB ${K.esc(id)}: <b>đã nhập đơn</b> (Bắc Lũng – trang báo “Lưu đơn đăng ký thành công”) – 🤖 chuyển lãnh đạo.`);
+    if (s.bl2ve) K.setEvt(`✓ TB ${K.esc(id)}: <b>đã nhập lại đơn</b> như bước 2 (trang báo “Lưu đơn đăng ký thành công”) – 🤖 làm tiếp bước 4, cập nhật pháp lý lại.`);
+    else K.setEvt(`✓ TB ${K.esc(id)}: <b>đã nhập đơn</b> (Bắc Lũng – trang báo “Lưu đơn đăng ký thành công”) – 🤖 chuyển lãnh đạo.`);
   }
   // cửa sổ đơn tự đóng sau Hoàn tất (còn mở sau `wait` ms → bấm “Đóng”) → về Quy trình xử lý. false = chưa thấy Quy trình (🤖 mở lại hồ sơ ở
   // lần sau rồi chuyển lãnh đạo)
@@ -851,17 +1058,21 @@
   async function donFlow(K, C, x, so) {
     await checkMa(K, C, x, so, 'Mã đơn của cửa sổ đơn');
     const s = stOf(K, x);
-    if (s.don || nhapDone(K)) {
+    // (1.22.38) bước 4 nhờ nhập lại đơn (dấu bl2ve, pháp lý báo thiếu biến động / thời hạn): ô “Đã xử lý” của Nhập đăng ký đã tích từ trước – vẫn nhập
+    if (s.don || (nhapDone(K) && !s.bl2ve)) {
       if (!s.don) K.markStage(x.tb, 'don', 'qt');
       C.step('Nhập đơn đăng ký').skip(`đơn TB ${x.tb} đã Hoàn tất – không nhập lại, chỉ đóng cửa sổ đơn`);
       return backQt(K, C, 0);
     }
+    if (trungHet(K, x)) return trungVe(K, C, x); // (1.22.28) lần trước trang đã từ chối từng thửa
     await bindMarks(K, x, so);
     await treeReady(K, C);
+    if (K.bl.canThon) await K.bl.canThon(C, x); // (1.22.18) thôn phải có trong danh mục của trang – xem TRƯỚC khi bấm “…”
     let changed = await stt(K, C, x);
     changed = (await donDK(K, C)) || changed;
     changed = (await ho(K, C, x)) || changed;
     for (let i = 0; i < x.thua.length; i++) changed = (await thua(K, C, x, i)) || changed;
+    if (trungHet(K, x)) return trungVe(K, C, x); // (1.22.28)
     await doiChieu(K, C, x);
     await hoanTat(K, C, x, so, changed);
     return backQt(K, C, 6000);
@@ -884,6 +1095,13 @@
     const so2 = K.bl.soKey(await K.bl.readSo());
     if (so2 && so2 !== so) throw new Error(`hồ sơ đang mở có số ${so2}, không phải số của TB ${id} (${so}) – tiện ích không làm`);
     const s = stOf(K, x);
+    if (!s.don && trungHet(K, x)) {
+      // (1.22.28) đã biết mọi thửa trùng → không mở đơn; số biên nhận K.bl.forward kiểm lại lúc chuyển tiếp
+      if (!s.bl2tr) await K.setMark(id, 'bl2tr', { at: Date.now(), n: x.thua.length });
+      c.ok(so2 ? `${so2} – TB ${id}` : `TB ${id} (số biên nhận kiểm lại lúc chuyển tiếp)`);
+      C.step('Nhập đơn đăng ký').skip(`cả ${x.thua.length} thửa trang đã báo “Thửa đất đã tồn tại” – không nhập, tích hết “Đã xử lý”, chuyển lãnh đạo`);
+      return true;
+    }
     if (q.nhap.chk.checked || s.don) {
       // đơn đã xong → chỉ còn chuyển lãnh đạo (K.bl.forward kiểm lại số hồ sơ trước khi bấm); chưa đọc được số thì chưa ghi mốc đơn
       if (!s.don && so2) K.markStage(id, 'don', 'qt');
@@ -923,9 +1141,54 @@
   M.themThua = async function (K, C, x) {
     if (!K || !K.bl || !C || !x) throw new Error('thêm thửa: thiếu bộ hàm của bảng điền – tải lại trang (F5)');
     await treeReady(K, C);
+    if (K.bl.canThon) await K.bl.canThon(C, x); // (1.22.18)
     let n = 0;
     for (let i = 0; i < (x.thua || []).length; i++) if (await thua(K, C, x, i)) n++;
+    hetThua(K, C, x);
     return n;
+  };
+  // (1.22.38) dữ liệu TB đủ cho phần nhập đơn bước 2 chưa: '' = đủ, khác = câu báo (bước 4 xem trước khi nhờ nhập lại đơn)
+  M.duBuoc2 = (K, x) => {
+    try {
+      checkData(K, x);
+      return '';
+    } catch (e) {
+      return String((e && e.message) || e);
+    }
+  };
+  // (1.22.17) bước 4 – cửa sổ thửa (mở bằng “Sửa”) bấm Lưu không đóng: M.choO chờ trang đổ xong ô; M.dienThieu điền những ô đang TRỐNG theo dữ liệu TB
+  // (Diện tích, MĐSD, Thời hạn, Nguồn gốc, Tổ dân phố) – ô đã có giá trị thì giữ nguyên. Trả tên các ô vừa điền
+  M.choO = (K, C) => formReady(K, C, THUA_RE);
+  // chi (1.22.35): chỉ xem các ô này (vd. ['thoiHan'])
+  M.dienThieu = async function (K, C, x, t, c, chi) {
+    const items = await scanWin(K, THUA_RE);
+    if (!items) return [];
+    const trong = (k, label) => {
+      if (chi && !chi.includes(k)) return false;
+      const it = itemOf(K, items, k, label);
+      const v = it ? valOf(it) : null;
+      return v !== null && typeof v !== 'boolean' && (!v || /^(-+|chon\b)/.test(K.norm(v)));
+    };
+    const out = [];
+    const a = area(t.dienTich).v;
+    if (a && trong('dienTich')) {
+      const r = await fillWin(K, 'thua', { dienTich: a });
+      await noOpen(K, r.f, THUA_RE, 'cửa sổ thửa');
+      out.push('Diện tích');
+    }
+    if (trong('mdsd', 'MĐSD cấp giấy')) out.push(await mdsdPick(K, C, c, t));
+    if (trong('thoiHan')) {
+      const r = await fillWin(K, 'thua', { thoiHan: K.bl.C.THOI_HAN });
+      await noOpen(K, r.f, THUA_RE, 'cửa sổ thửa');
+      out.push('Thời hạn SD');
+    }
+    if (trong('nguonGoc')) out.push(await nguonGocPick(K, C, c));
+    if (trong('diaChi')) {
+      const thon = K.bl.thon(x);
+      const pk = await thonPick(K, C, THUA_RE, thon);
+      if (pk.ok) out.push('Tổ dân phố');
+    }
+    return out;
   };
   M.buoc2 = async function (K, C, x, sig) {
     if (!x) throw new Error('chưa có TB Bắc Lũng cho bước 2');
@@ -955,7 +1218,24 @@
       C.step('Bước 2 – nhập đơn (Bắc Lũng)').skip(`màn hình đã đổi (${String(sig || '').split(':')[0] || 'không rõ chữ ký'}) – lần chạy sau làm tiếp`);
       return;
     }
-    await ensureNhap(K, C);
+    // (1.22.37 – trang thật 03/12, TB 9107, 9395) bạn đặt TB về Bước 2 để nhập lại đơn mà hồ sơ trên VBDLIS đang ở bước 4: đơn đã Hoàn tất thì theo trang – làm tiếp
+    // bước 4 (pháp lý, giấy tờ, Lưu kho…), KHÔNG tích, KHÔNG chuyển lãnh đạo
+    if (stOf(K, x).don && typeof K.bl.sangB4 === 'function') {
+      const q4 = await K.qtSettled(C.alive);
+      if (q4 && q4.v === 'kq') {
+        const so4 = K.bl.soKey(await K.bl.readSo());
+        if (so4 && so4 !== so) throw new Error(`hồ sơ đang mở có số ${so4}, không phải số của TB ${id} (${so}) – tiện ích không làm`);
+        K.bl.sangB4(x);
+        C.step('Hồ sơ đang ở bước 4').ok('đơn đã nhập xong – theo trang VBDLIS, làm tiếp các việc của bước 4');
+        return;
+      }
+    }
+    if (stOf(K, x).bl2tr && !stOf(K, x).don) {
+      // (1.22.28) tích xong mới đọc chắc số biên nhận: tích nhầm hồ sơ thì sai → kiểm TRƯỚC khi tích
+      const so3 = typeof K.bl.soHere === 'function' ? K.bl.soKey((await K.bl.soHere()) || '') : '';
+      if (so3 !== so) throw new Error(`không đọc được đúng số biên nhận của hồ sơ đang mở (${so3 || 'trống'}) – tiện ích không tích “Đã xử lý”, không chuyển lãnh đạo`);
+      await tichHet(K, C);
+    } else await ensureNhap(K, C);
     await mustCv2(K, 'chuyển lãnh đạo');
     await K.bl.forward(C, x, { step: 3 });
   };

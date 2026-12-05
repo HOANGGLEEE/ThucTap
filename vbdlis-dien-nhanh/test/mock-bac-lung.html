@@ -877,7 +877,10 @@
         if (!/^KH 2959\.07498\.\d+\.\d+(-\d+\.\d+)*$/.test(f.sbn.trim())) BLM.trap('Ô SỐ BIÊN NHẬN “' + f.sbn + '” KHÔNG THEO MẪU KH 2959.07498.<tờ>.<thửa>-…');
         if (f.thua) BLM.trap('BẢNG THỬA CÓ ' + f.thua + ' THỬA (Bắc Lũng không thêm thửa)');
         const gts = f.giayTo.filter((g) => g.ten === C.GIAY_TO);
-        if (gts.length !== 1 || f.giayTo.length !== 1) BLM.trap('BẢNG GIẤY TỜ CÓ ' + f.giayTo.length + ' DÒNG (' + gts.length + ' dòng “' + C.GIAY_TO + '”) – đúng: 1 dòng');
+        // (1.22.14) BLM.b4.set({ kieuVy: true }): TB có file KH….DDK / .TBXN – bước 1 không có dòng giấy tờ
+        const kieuVy = !!(BLM.S.b4cfg || {}).kieuVy;
+        if (kieuVy && f.giayTo.length) BLM.trap('BẢNG GIẤY TỜ CÓ ' + f.giayTo.length + ' DÒNG (kiểu Việt Yên: không thêm giấy tờ)');
+        if (!kieuVy && (gts.length !== 1 || f.giayTo.length !== 1)) BLM.trap('BẢNG GIẤY TỜ CÓ ' + f.giayTo.length + ' DÒNG (' + gts.length + ' dòng “' + C.GIAY_TO + '”) – đúng: 1 dòng');
         if (gts.length && !gts[0].file) BLM.trap('LƯU HỒ SƠ KHI DÒNG “' + C.GIAY_TO + '” CHƯA CÓ TỆP');
         if (gts.length && !gts[0].motCua) BLM.trap('LƯU HỒ SƠ KHI CHƯA TÍCH “Giấy tờ gửi về một cửa”');
         // __mockBlTuCap = true (hoặc sessionStorage mockBlTuCap = '1' – còn qua tải lại trang): trang bỏ số đã gõ, tự cấp 15 chữ số (thử)
@@ -963,7 +966,8 @@
       const q = String(S.dsQ || '').replace(/\s+/g, '').toLowerCase();
       let rows = S.hoSo.filter((h) => BLM.holder(h) === S.acct && h.step >= 1 && h.step <= 5);
       if (S.acct === C.CV) rows = [MOI_NHU].concat(rows);
-      return q ? rows.filter((h) => h.sbn.toLowerCase().includes(q)) : rows;
+      if (window.__loc4) rows = rows.filter((h) => h.step === 4 && h.ticks && h.ticks.KetISO);
+      return q ? rows.filter((h) => h.sbn.replace(/\s+/g, '').toLowerCase().includes(q)) : rows;
     }
     const rutGon = (t) => (t.length > 64 ? t.slice(0, 61) + '...' : t);
     const cbChuyen = (h) => {
@@ -975,7 +979,7 @@
       return (
         `<tr data-mock-hs="${esc(h.sbn)}"><td class="mockDsPlay">▶</td>` +
         `<td><a href="javascript:;" class="lnkHoSo">✎ ${esc(h.sbn)}</a><div>📍 Xã Bắc Lũng (Huyện Lục Nam) ★</div><div>⇄ ${esc(rutGon(h.quyTrinh || ''))}</div><div>⏱ Còn 3 ngày - Chuyển trước: 04/12/2026 08:00</div></td>` +
-        `<td><div>Tiếp nhận: ${esc(h.ngayTN)}</div><div>Hẹn trả: <span class="mockHen">15/12/2026 07:00</span></div><div>Trạng thái: ${h.step >= 5 ? 'Đã kết ISO' : 'Đang xử lý'}</div></td>` +
+        `<td><div>Tiếp nhận: ${esc(h.ngayTN)}</div><div>Hẹn trả: <span class="mockHen">15/12/2026 07:00</span></div><div>Trạng thái: ${h.step >= 5 || (h.ticks && h.ticks.KetISO) ? 'Đã kết ISO' : 'Đang xử lý'}</div></td>` +
         `<td><div>Bước XL: <b>${esc(BLM.BUOC[h.step] || h.step)}</b></div><div>CB chuyển: <b>${esc(cbChuyen(h))}</b></div><div>Vào lúc: ${esc(h.vaoLuc)}</div><div>Ghi chú: Không có</div></td>` +
         `<td><div>Người nộp: <b>${esc(h.nguoiNop)}</b></div><div>Thửa đất: <b>(Không có thông tin)</b></div><div>Địa chỉ: ${esc(h.diaChi || C.DIA_CHI)}</div></td></tr>`
       );
@@ -1228,6 +1232,60 @@
         BLM.log('(lỗi cửa sổ giả lập ' + code + ': ' + err.message + ')');
         console.error(err);
       }
+    });
+
+    // ---------- (1.22.18) bước 5 – Trả hồ sơ: Xử lý tác vụ → cửa sổ “Trả hồ sơ” → Thực hiện → “TRẢ HỒ SƠ – Bạn có thật sự muốn…” ĐỒNG Ý → ~1 giây →
+    // “Trả hồ sơ thành công”, hồ sơ rời danh sách. hs.tra = số lần trả; bẫy: trả khi chưa Kết ISO / không ở bước 5 / trả 2 lần ----------
+    document.body.insertAdjacentHTML(
+      'beforeend',
+      '<div class="modal" id="mTraHoSo"><div class="modal-dialog" style="width:560px">' +
+        '<div class="modal-header"><button type="button" class="close" data-tra="dong">×</button><h4 class="modal-title"><i class="fa fa-ban"></i> Trả hồ sơ</h4></div>' +
+        '<div class="modal-body"><label><b>Ghi chú</b></label><textarea name="ghiChu" rows="4"></textarea></div>' +
+        '<div class="modal-footer"><button type="button" class="btn btn-primary" data-tra="thuchien"><i class="fa fa-save"></i> Thực hiện</button> ' +
+        '<button type="button" class="btn btn-default" data-tra="dong">Đóng</button></div></div></div>'
+    );
+    BLM.qt.handlers.TraHoSo = (hs) => {
+      BLM.qt.close();
+      setTimeout(() => {
+        BLM.openModal('mTraHoSo');
+        BLM.log('(trang mở Trả hồ sơ – hồ sơ ' + hs.sbn + ')');
+      }, 300);
+    };
+    $id('mTraHoSo').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-tra]');
+      if (!b) return;
+      if (b.getAttribute('data-tra') === 'dong') {
+        BLM.closeModal('mTraHoSo');
+        return BLM.log('(' + ai(e) + ' bấm Đóng – Trả hồ sơ)');
+      }
+      const hs = BLM.cur();
+      BLM.log('(' + ai(e) + ' bấm Thực hiện – Trả hồ sơ ' + (hs ? hs.sbn : '?') + ')');
+      BLM.confirm('TRẢ HỒ SƠ', ['Bạn có thật sự muốn trả hồ sơ hay không?'], [
+        {
+          text: 'ĐỒNG Ý',
+          cls: 'btn-orange',
+          fn: async () => {
+            if (!hs || hs.step !== 5) return BLM.trap('TRẢ HỒ SƠ KHI HỒ SƠ KHÔNG Ở BƯỚC 5');
+            if (!hs.ticks.KetISO) BLM.trap('TRẢ HỒ SƠ KHI CHƯA KẾT ISO (hồ sơ ' + hs.sbn + ')');
+            await BLM.busy(1000);
+            if (hs.loiTra) {
+              BLM.log('(trang báo lỗi trả hồ sơ ' + hs.sbn + ')');
+              return BLM.confirm('Thông báo', ['Không thể trả hồ sơ: có lỗi xảy ra'], [{ text: 'Đóng', cls: 'btn-default' }]);
+            }
+            hs.tra = (hs.tra || 0) + 1;
+            if (hs.tra > 1) BLM.trap('TRẢ HỒ SƠ 2 LẦN (hồ sơ ' + hs.sbn + ')');
+            hs.ticks.TraHoSo = true;
+            hs.step = 6;
+            BLM.closeModal('mTraHoSo');
+            BLM.toast('Thành công', 'Trả hồ sơ thành công');
+            BLM.log('(hồ sơ ' + hs.sbn + ': đã trả kết quả – rời danh sách)');
+            BLM.S.chon = '';
+            BLM.save();
+            if (BLM.S.view === 'dsthuly') BLM.veDs();
+          },
+        },
+        { text: 'KHÔNG', cls: 'btn-default' },
+      ]);
     });
 
     // ---------- Chuyển tiếp: bước 1 không cần tích; bước 2 cần “Nhập đăng ký”; bước 3 “Ký duyệt hồ sơ”; bước 4 đủ 5 tác vụ ----------
@@ -1670,6 +1728,11 @@
         }
         if (t === 'vbdlis-config') return { ok: true, config: clone(window.__mockBLConfig || CFG) };
         if (t === 'vbdlis-shown' || t === 'vbdlis-boot' || t === 'vbdlis-badge' || t === 'vbdlis-beep') return { ok: true };
+        if (t === 'vbdlis-danhmuc') {
+          // (1.22.18) ?dm=rong-cu: phần nền bản cũ chưa biết lệnh này
+          if (/[?&]dm=[a-z-]*cu/.test(location.search)) return { ok: false, error: 'Lệnh không hợp lệ' };
+          return { ok: true, result: await window.vbdlisDanhMuc(msg.xaId) };
+        }
         if (t === 'vbdlis-arm-file') {
           if (typeof window.vbdlisArmFile !== 'function') return { ok: false, error: 'chưa nạp page-setter.js' };
           return { ok: true, result: window.vbdlisArmFile() };

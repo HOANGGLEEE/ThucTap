@@ -25,9 +25,17 @@
     msQt: 200, // trang mở lại Quy trình xử lý sau khi cửa sổ tác vụ đóng
     msCay: 800, // cây tab “Thông tin sau biến động” tải chậm
     plLoi: false, // true: hộp “KHÔNG THỂ CẬP NHẬT DỮ LIỆU PHÁP LÝ” (một nút ĐỒNG Ý), cửa sổ vẫn mở
+    plTonTai: 0, // (1.22.27) N lần đầu “Thực hiện” pháp lý: hộp “Thông báo × Thực hiện biến động không thành công! Lỗi: Thửa đất … đã tồn tại !”
+    plTonTaiXong: false, // (1.22.27) true: hộp trên hiện nhưng pháp lý THẬT RA đã vào từ trước (đơn thành trống)
+    plCau: '', // (1.22.27) chữ khác cho hộp lỗi pháp lý (vd. “Có lỗi hệ thống, vui lòng thử lại”), hiện mọi lần
+    lkTrong: false, // (1.22.27) Lưu kho: không có đơn nào, không có nút “+”
+    kgq: false, // (1.22.27) true: cho tiện ích Kết ISO “Không giải quyết” (phải tích Bỏ qua kiểm tra + có Ghi chú), tích ô khi chưa làm
     lk3: true, // hộp CẢNH BÁO liên kết 3 khối sau XÁC NHẬN KẾT ISO (như video)
     kySo: true, // “Cập nhật” có tập tin mới chưa ký số (tên không có “_signed”) → hộp “… chưa được ký số!”, không lưu
+    kyHut: 0, // (1.22.29) N lần tải file đầu: máy chủ không chấm “Đã ký số” dù file có _signed
+    lkKyTuChoi: false, // (1.22.29) true: “Cập nhật” Hồ sơ quét luôn bị báo “chưa được ký số”
     isoHoiTT: false, // hộp XÁC NHẬN KẾT ISO có thêm dòng “Trạng thái: Đã kết ISO thành công” (thử luật hộp báo xong của tiện ích)
+    kieuVy: false, // (1.22.14) true: TB có file KH….DDK / .TBXN – bước 4 dùng “Thêm tập tin” 2 dòng, không mở Giấy tờ đính kèm (BLM.b4.set({ kieuVy: true }))
     qtDuoi: false, // true: Quy trình xử lý vẫn mở bên dưới cửa sổ tác vụ; false (như bản ghi Việt Yên): trang đóng Quy trình, mở lại sau khi cửa sổ tác vụ đóng
   };
   const TEN = {
@@ -78,7 +86,7 @@
   const bayGio = (d = new Date()) => `${ngay(d)} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
   let soId = 0;
   const idMoi = (p) => `${p}${Date.now().toString(36)}${(++soId).toString(36)}`;
-  const daKy = (file) => /_signed/i.test(String(file || ''));
+  const daKy = (file) => /_signed/i.test(String(file || '')) || (/^KH 2959\.07498\./i.test(String(file || '')) && !/chuaky/i.test(String(file || ''))); // (1.22.14) file KH…: đã ký trừ khi tên có “chuaky”
   // ghi một mốc bước 4 vào hồ sơ (kiểm thứ tự “tích trước rồi mới làm”)
   function ev4(hs, e) {
     if (!hs) return;
@@ -242,7 +250,7 @@
     document.body.insertAdjacentHTML('beforeend', HTML);
   }
 
-  // ---------- mở tác vụ từ Quy trình xử lý: video tích “Đã xử lý” TRƯỚC rồi mới bấm “Xử lý tác vụ” (trừ Kết ISO – trang tự tích khi xong) ----------
+  // ---------- mở tác vụ từ Quy trình xử lý: (1.22.20 – bạn 03/12) làm xong mới tích “Đã xử lý” (Kết ISO trang tự tích) ----------
   function moTacVu(code, hs, ev, fn) {
     hs = hs || hsQt();
     if (!hs) return log('(Xử lý tác vụ: không có hồ sơ đang mở)');
@@ -250,7 +258,6 @@
     const tick = qtTicked(code, hs);
     ev4(hs, { ev: 'mo', code, ai: who, tick });
     if (code !== 'KetISO') log(`(lúc mở tác vụ ${TEN[code]}: ô Đã xử lý ${tick ? 'đã tích' : 'CHƯA tích'})`);
-    if (who === 'tiện ích' && code !== 'KetISO' && !tick) trap(`TIỆN ÍCH MỞ TÁC VỤ “${TEN[code]}” KHI CHƯA TÍCH “ĐÃ XỬ LÝ” (video: tích trước rồi mới làm)`);
     if (Number(hs.step) !== 4) log(`(chú ý: hồ sơ đang ở bước ${hs.step}, không phải bước 4)`);
     ST.hs = hs;
     anQt();
@@ -271,6 +278,9 @@
     m.querySelector('[name=ngayGioCapNhatDuLieuPhapLy]').value = bayGio();
     m.querySelector('[name=ghiChu]').value = '';
     mo('mCNDLPL');
+    // (1.22.38) như trang thật 03/12: đơn chưa nhập như bước 2 → hộp “Không tìm thấy dữ liệu biến động của hồ sơ” ngay khi mở (hs.thu.plBd: tới khi Hoàn tất
+    // ở bước 4; plBd 'mai': lúc nào cũng báo)
+    if (bdThieu(hs)) setTimeout(() => hoi('THÔNG BÁO', ['Không tìm thấy dữ liệu biến động của hồ sơ'], [{ text: 'ĐỒNG Ý', cls: 'btn-warning' }]), cfg().msCay + 300);
     const stt = (hs.don && hs.don.stt) || '';
     setTimeout(() => {
       t.innerHTML =
@@ -278,6 +288,7 @@
         `<b>0 - Xã Bắc Lũng</b> - Mã đơn: ${esc(hs.sbn)} - Số thứ tự hồ sơ: ${esc(stt || '-')}/- - Ngày tiếp nhận: ${ngay()} - Ngày đăng ký: -/-</a></li>`;
     }, cfg().msCay);
   }
+  const bdThieu = (hs) => { const o = hs.thu || {}; return o.plBd === 'mai' || (!!o.plBd && !(hs.don && hs.don.ht4)); };
   function plTab(a) {
     const li = a.closest('li');
     li.parentElement.querySelectorAll('li').forEach((x) => x.classList.toggle('active', x === li));
@@ -306,12 +317,42 @@
   async function plChay(hs) {
     const c = cfg();
     await busy(c.msPhapLy);
-    if (c.plLoi) {
+    if (c.plLoi || (hs.thu || {}).plLoi || (+window.__plHut || 0) > 0) {
+      if (!c.plLoi && !(hs.thu || {}).plLoi) window.__plHut--; // (1.22.34) N lần đầu: “không thể cập nhật”, rồi được
       // như trang thật 24/11 (chữ GIẢ): hộp chỉ báo, một nút ĐỒNG Ý, cửa sổ Cập nhật dữ liệu pháp lý vẫn mở
       log('(trang báo: không thể cập nhật dữ liệu pháp lý – cửa sổ vẫn mở)');
       return hoi('KHÔNG THỂ CẬP NHẬT DỮ LIỆU PHÁP LÝ', ['THÔNG TIN ĐĂNG KÝ CHƯA ĐÁP ỨNG NHÓM 1', '1. Đăng ký của NGƯỜI GIẢ LẬP: không có mã định danh cá nhân'], [
         { text: 'ĐỒNG Ý', cls: 'btn-danger' },
       ]);
+    }
+    if (bdThieu(hs)) {
+      log('(trang báo: không tìm thấy dữ liệu biến động – cửa sổ vẫn mở)');
+      return hoi('THÔNG BÁO', ['Không tìm thấy dữ liệu biến động của hồ sơ'], [{ text: 'ĐỒNG Ý', cls: 'btn-warning' }]);
+    }
+    // (1.22.38) như trang thật 11174: ô Thời hạn có giá trị mà vẫn bị từ chối tới khi đơn được Hoàn tất ở bước 4 (hs.thu.plHanHt)
+    if ((hs.thu || {}).plHanHt && !(hs.don && hs.don.ht4)) {
+      const l = (hs.don && hs.don.thua) || [];
+      log('(trang báo: không thể cập nhật dữ liệu pháp lý – không có thời hạn sử dụng, đơn chưa Hoàn tất)');
+      return hoi('Không thể cập nhật dữ liệu pháp lý', ['THÔNG TIN ĐĂNG KÝ CHƯA ĐÁP ỨNG NHÓM 1', `1. Đăng ký của Ông Giả Lập, CCCD: 000065000000; Thửa đất số ${l.map((t) => `${t.soThua}(${t.soTo})`).join(', ')}: không có thời hạn sử dụng`], [
+        { text: 'ĐỒNG Ý', cls: 'btn-danger' },
+      ]);
+    }
+    // (1.22.35) như trang thật 9107 / 9490: đơn có thửa thiếu Thời hạn SD → từ chối (window.__plHan; hs.thu.plGcn: còn báo thêm “không có giấy chứng nhận”)
+    const tHan = window.__plHan ? ((hs.don && hs.don.thua) || []).filter((t) => !String(t.thoiHan || '').trim() || (hs.thu || {}).plGcn) : [];
+    if (tHan.length) {
+      const khong = [tHan.some((t) => !String(t.thoiHan || '').trim()) && 'không có thời hạn sử dụng', (hs.thu || {}).plGcn && 'không có giấy chứng nhận'].filter(Boolean).join(', ');
+      log(`(trang báo: không thể cập nhật dữ liệu pháp lý – ${khong})`);
+      return hoi('Không thể cập nhật dữ liệu pháp lý', ['THÔNG TIN ĐĂNG KÝ CHƯA ĐÁP ỨNG NHÓM 1', `1. Đăng ký của Ông Giả Lập, CCCD: 000065000000; Thửa đất số ${tHan.map((t) => `${t.soThua}(${t.soTo})`).join(', ')}: ${khong}`], [
+        { text: 'ĐỒNG Ý', cls: 'btn-danger' },
+      ]);
+    }
+    const o = { ...c, ...(hs.thu || {}) }; // hs.thu: chỉnh riêng một hồ sơ
+    if (o.plCau || (hs.plLan || 0) < o.plTonTai) {
+      hs.plLan = (hs.plLan || 0) + 1;
+      const t = ((hs.don && hs.don.thua) || [])[0] || { soThua: 44, soTo: 72 };
+      if (o.plTonTaiXong && hs.don) Object.assign(hs.don, { chu: null, chuThem: [], thua: [] });
+      log(`(trang báo lỗi pháp lý lần ${hs.plLan})`);
+      return hoi('Thông báo', ['× ' + (o.plCau || `Thực hiện biến động không thành công!Lỗi: Thửa đất ${t.soThua}(${t.soTo}) đã tồn tại !`)], [{ text: 'ĐỒNG Ý', cls: 'btn-danger' }]);
     }
     hs.phapLy = true;
     ev4(hs, { ev: 'xong', code: 'CapNhatDuLieuPhapLy' });
@@ -349,8 +390,13 @@
     ev4(hs, { ev: 'thuchien', code: 'KetISO', ai: who });
     if (who === 'tiện ích') {
       if (hs.iso) trap('TIỆN ÍCH BẤM “THỰC HIỆN” KẾT ISO LẦN 2 (hồ sơ đã kết ISO)');
-      if (!/^da ket iso thanh cong$/.test(norm(tt))) trap(`TIỆN ÍCH KẾT ISO VỚI TRẠNG THÁI “${tt || '(trống)'}” (video: Đã kết ISO thành công)`);
-      if (boQua) trap('TIỆN ÍCH TÍCH “BỎ QUA KIỂM TRA CẬP NHẬT PHÁP LÝ” (video để trống)');
+      const kg = cfg().kgq && norm(tt) === 'khong giai quyet';
+      hs.isoGhiChu = $id('mKetISO').querySelector('[name=ghiChuKetISO]').value;
+      hs.isoBoQua = boQua;
+      if (kg && (!boQua || !hs.isoGhiChu.trim())) trap('TIỆN ÍCH “KHÔNG GIẢI QUYẾT” MÀ THIẾU BỎ QUA KIỂM TRA / GHI CHÚ');
+      if (kg && ['NhapDangKy', 'CapNhatDuLieuPhapLy', 'GiayToDinhKem', 'LuuKhoHoSoQuet'].some((m) => !(hs.ticks || {})[m])) trap('TIỆN ÍCH “KHÔNG GIẢI QUYẾT” MÀ CHƯA TÍCH HẾT');
+      if (!kg && !/^da ket iso thanh cong$/.test(norm(tt))) trap(`TIỆN ÍCH KẾT ISO VỚI TRẠNG THÁI “${tt || '(trống)'}” (video: Đã kết ISO thành công)`);
+      if (boQua && !kg) trap('TIỆN ÍCH TÍCH “BỎ QUA KIỂM TRA CẬP NHẬT PHÁP LÝ” (video để trống)');
     }
     const lines = cfg().isoHoiTT ? [`Trạng thái: ${tt}`, 'Bạn có thật sự muốn kết ISO hồ sơ này hay không?'] : ['Bạn có thật sự muốn kết ISO hồ sơ này hay không?'];
     hoi('XÁC NHẬN KẾT ISO', lines, [
@@ -474,6 +520,11 @@
       log(`(chú ý: thêm dòng trùng tên “${ten}”)`);
       if (who === 'tiện ích') trap(`TIỆN ÍCH THÊM DÒNG GIẤY TỜ TRÙNG TÊN “${ten}”`);
     }
+    if ((+window.__gtHut || 0) > 0) {
+      window.__gtHut--; // (1.22.33) N lần “+” đầu: bảng chưa nạp xong, dòng không vào
+      inp.value = '';
+      return log(`(${who} bấm + – dòng “${ten}” KHÔNG vào bảng)`);
+    }
     ST.gt.push({ id: idMoi('gt'), ten, file: '', kySo: false, motCua: false, coSan: false, ban: 0, banSao: 0, soTrang: '', chon: false });
     ST.gtDirty = true;
     inp.value = '';
@@ -491,6 +542,9 @@
         r.file = f.name;
         r.ban = 1;
         r.kySo = daKy(f.name);
+        if ((ST.kyDem = (ST.kyDem || 0) + 1) <= cfg().kyHut) {
+          r.kySo = false;
+        }
         ST.gtDirty = true;
         gtVeDong(r);
         log(`(trang tải lên ${f.name} cho dòng “${r.ten}” – ${r.kySo ? 'đã ký số ✓' : 'CHƯA ký số'})`);
@@ -500,10 +554,23 @@
   function gtXoaTep(r, ev) {
     const who = ai(ev);
     log(`(${who} bấm Xóa tệp – dòng “${r.ten}”: ${r.file})`);
-    if (who === 'tiện ích') trap(`TIỆN ÍCH BẤM “XÓA TỆP” – DÒNG “${r.ten}”`);
-    Object.assign(r, { file: '', kySo: false, ban: 0 });
-    ST.gtDirty = true;
-    gtVeDong(r);
+    // (1.22.32) như trang thật: hỏi Đồng ý / Không rồi xóa NGAY trên máy chủ (hs.giayTo / hs.gtdk), không chờ “Cập nhật”. Tiện ích chỉ được xóa dòng có sẵn chưa ký số
+    if (who === 'tiện ích' && (!r.coSan || r.kySo)) trap(`TIỆN ÍCH BẤM “XÓA TỆP” – DÒNG “${r.ten}” (không phải bản có sẵn chưa ký số)`);
+    hoi('Thông báo', ['Bạn có thật sự muốn xóa tập tin này hay không?'], [
+      {
+        text: 'Đồng ý',
+        cls: 'btn-warning',
+        fn: () =>
+          setTimeout(() => {
+            for (const l of [ST.hs.giayTo, ST.hs.gtdk]) for (const g of l || []) if (same(g.ten, r.ten)) Object.assign(g, { file: '', kySo: false });
+            Object.assign(r, { file: '', kySo: false, ban: 0, coSan: false });
+            ST.gtDirty = true;
+            gtVeDong(r);
+            log(`(trang xóa tệp của dòng “${r.ten}” trên máy chủ)`);
+          }, 400),
+      },
+      { text: 'Không' },
+    ]);
   }
   function gtXoa(r, ev) {
     const who = ai(ev);
@@ -566,7 +633,10 @@
   function lkVe(hs) {
     const don = hs.don || {};
     const maDon = '5099' + String(hs.sbn || '0000').slice(-4);
-    $id('lstDonDangKy').innerHTML =
+    const lkTrong = ({ ...cfg(), ...(hs.thu || {}) }).lkTrong || (window.__plCan && !hs.phapLy); // (1.22.34) __plCan: chưa cập nhật pháp lý thì Lưu kho không có đơn
+    $id('btnAddHoSoQuet').style.display = lkTrong ? 'none' : '';
+    if (lkTrong) $id('lstDonDangKy').innerHTML = '';
+    else $id('lstDonDangKy').innerHTML =
       `<ul class="vbd-search-item list-group dondangky-item selected"><li class="list-group-item title"><span class="value">Đơn đăng ký ${esc(maDon)}</span></li>` +
       `<li class="list-group-item"><span class="name">Mã đơn</span><span class="value">${esc(hs.sbn)}</span></li>` +
       `<li class="list-group-item"><span class="name">Đại diện khai trình</span><span class="value">${esc(hs.nguoiNop || '')}</span></li></ul>`;
@@ -606,7 +676,7 @@
     if (plus) {
       plus.style.display = 'none';
       setTimeout(() => {
-        plus.style.display = '';
+        plus.style.display = $id('lstDonDangKy').querySelector('.dondangky-item') ? '' : 'none'; // (1.22.34) như mã trang thật: chưa có đơn → “+” vẫn ẩn
       }, 3500);
     }
     mo('mLuuKho');
@@ -703,6 +773,7 @@
     const thieu = ST.hsq.find((r) => !r.file);
     if (thieu) return bao([`Giấy tờ ${thieu.moTa} chưa có tập tin đính kèm!`]);
     const chua = ST.hsq.find((r) => !daKy(r.file));
+    if (cfg().lkKyTuChoi || (hs.thu || {}).lkKyTuChoi) return bao([`Tập tin ${ST.hsq[0].file} chưa được ký số!`, 'Vui lòng ký số tập tin trước khi đính kèm!']);
     if (cfg().kySo && chua) {
       log(`(trang báo: tập tin ${chua.file} chưa được ký số – không lưu)`);
       return bao([`Tập tin ${chua.file} chưa được ký số!`, 'Vui lòng ký số tập tin trước khi đính kèm!']);
@@ -780,7 +851,7 @@
     if (r) log(`(${who} bấm Chỉnh sửa – dòng “${r.moTa}”)`);
     else {
       log(`(${who} bấm Thêm tập tin – Hồ sơ quét)`);
-      if (who === 'tiện ích') trap('TIỆN ÍCH BẤM “THÊM TẬP TIN” (video Bắc Lũng dùng “Chọn tập tin”)');
+      if (who === 'tiện ích' && !cfg().kieuVy) trap('TIỆN ÍCH BẤM “THÊM TẬP TIN” (video Bắc Lũng dùng “Chọn tập tin”)');
     }
     ST.tt = r ? r.id : '';
     const m = $id('mTTHSQ');
@@ -1024,6 +1095,9 @@
         hs.ticks = hs.ticks || {};
         hs.ticks[code] = t.checked;
         ev4(hs, { ev: t.checked ? 'tich' : 'botich', code, ai: who });
+        // (1.22.20) tiện ích tích khi việc chưa làm → bẫy
+        const chuaLam = { CapNhatDuLieuPhapLy: !hs.phapLy, GiayToDinhKem: !hs.gtdkLan && !cfg().kieuVy, LuuKhoHoSoQuet: !(hs.hsq || []).length }[code];
+        if (who === 'tiện ích' && t.checked && chuaLam && !cfg().kgq) trap(`TIỆN ÍCH TÍCH “ĐÃ XỬ LÝ” – ${TEN[code]} KHI CHƯA LÀM`);
         if (who === 'tiện ích' && !t.checked) trap(`TIỆN ÍCH BỎ TÍCH Ô “ĐÃ XỬ LÝ” – ${TEN[code]}`);
       },
       true
@@ -1037,6 +1111,19 @@
     if (!hs) return { ok: false, loi: ['không có hồ sơ'] };
     const loi = [];
     const thua = (hs.don && hs.don.thua) || [];
+    // (1.22.14) kiểu Việt Yên: đúng 2 tập tin DDK + TBXN trong một hồ sơ quét; không thêm / tải giấy tờ ở “Giấy tờ đính kèm”
+    if (cfg().kieuVy) {
+      const hq = hs.hsq || [];
+      if (hs.gtdkLan) loi.push('có bấm Cập nhật ở Giấy tờ đính kèm');
+      if ((hs.giayTo || []).some((g) => g.file)) loi.push('bước 1 có tải file');
+      if ((hs.b4 || []).some((x) => x.ev === 'mo' && x.code === 'GiayToDinhKem')) loi.push('có mở tác vụ Giấy tờ đính kèm');
+      if (new Set(hq.map((f) => f.rec || 1)).size !== 1 || hq.length !== 2) loi.push(`hồ sơ quét: ${hq.length} tập tin`);
+      for (const [l, re] of [['Đơn đăng ký', /\.DDK/i], ['Thông báo xác nhận kết quả đăng ký', /\.TBXN/i]])
+        if (hq.filter((f) => f.loai === l && same(f.ten, l) && re.test(f.file)).length !== 1) loi.push(`thiếu / sai dòng “${l}”`);
+      if (!hs.phapLy) loi.push('chưa Cập nhật dữ liệu pháp lý');
+      if (!hs.iso) loi.push('chưa Kết ISO');
+      return { ok: !loi.length, loi };
+    }
     const can = ['ĐƠN ĐĂNG KÝ', 'GIẤY TỜ', ...thua.map((t) => `THÔNG BÁO THỬA ${t.soTo}_${t.soThua}`)];
     if (!hs.phapLy) loi.push('chưa Cập nhật dữ liệu pháp lý');
     const gt = hs.gtdk || []; // trang nền tạo sẵn dòng có sẵn (coSan) từ giấy tờ bước tiếp nhận
@@ -1069,14 +1156,15 @@
       hq.filter((f) => !can.some((c) => same(c, f.ten))).forEach((f) => loi.push(`hồ sơ quét có tập tin lạ “${f.ten}”`));
     }
     if (!hs.iso) loi.push('chưa Kết ISO');
-    // thứ tự video: pháp lý → giấy tờ → lưu kho → Kết ISO; 3 tác vụ đầu mở khi ô Đã xử lý ĐÃ tích, Kết ISO khi CHƯA tích
+    // thứ tự video: pháp lý → giấy tờ → lưu kho → Kết ISO; (1.22.20) mọi tác vụ tích SAU khi làm xong
     const evs = hs.b4 || [];
     const thuTu = ['CapNhatDuLieuPhapLy', 'GiayToDinhKem', 'LuuKhoHoSoQuet', 'KetISO'];
     const lanDau = (code) => evs.findIndex((x) => x.ev === 'mo' && x.code === code);
     thuTu.forEach((code) => {
       const i = lanDau(code);
       if (i < 0) return loi.push(`chưa mở tác vụ “${TEN[code]}”`);
-      if (code !== 'KetISO' && !evs[i].tick) loi.push(`mở “${TEN[code]}” khi chưa tích “Đã xử lý”`);
+      const iT = evs.findIndex((x) => x.ev === 'tich' && x.code === code && x.ai === 'tiện ích');
+      if (iT >= 0 && iT < i) loi.push(`tích “Đã xử lý” – ${TEN[code]} trước khi làm`);
       if (code === 'KetISO' && evs[i].tick) loi.push('mở “Kết ISO” khi ô Đã xử lý đã tích');
     });
     const is = thuTu.map(lanDau).filter((i) => i >= 0);

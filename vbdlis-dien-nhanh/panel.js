@@ -1,4 +1,112 @@
 // VBDLIS Điền Nhanh – bảng điều khiển nổi (khung chính của trang)
+// (1.22.16 – 03/12: cửa sổ khác che Chrome hơn 5 phút là Chrome cho hẹn giờ của trang chạy ~1 phút một nhịp → 🤖 ì, “2 phút chưa thấy tải xong”)
+// Nhịp riêng khi tab bị che: hẹn giờ của tiện ích (chỉ thế giới content script – không đụng hẹn giờ của trang) do một Worker nhắc, không bị bóp;
+// 🤖 đang bật thì mở thêm một kênh dữ liệu nội bộ trong chính trang (không máy chủ, không gửi gì ra ngoài) để Chrome không bóp hẹn giờ của trang VBDLIS.
+// Tab đang hiện → mọi thứ như thường. Lỗi ở đâu cũng quay về hẹn giờ thường của Chrome
+(() => {
+  if (window.__vbdlisNhip) return;
+  window.__vbdlisNhip = 1;
+  try {
+    const st0 = window.setTimeout.bind(window);
+    const ct0 = window.clearTimeout.bind(window);
+    const T = new Map(); // id → { fn, a, at, every, nat }
+    let seq = 1e9;
+    const run = (id) => {
+      const o = T.get(id);
+      if (!o) return;
+      ct0(o.nat);
+      if (o.every != null) {
+        o.at = Date.now() + o.every;
+        o.nat = st0(run, o.every, id);
+      } else T.delete(id);
+      o.fn.apply(window, o.a);
+    };
+    const add = (fn, ms, a, lap) => {
+      if (typeof fn !== 'function') return (lap ? siGoc : st0)(fn, ms, ...a);
+      const id = ++seq;
+      const d = Math.max(lap ? 4 : 0, Number(ms) || 0);
+      T.set(id, { fn, a, at: Date.now() + d, every: lap ? d : null, nat: st0(run, d, id) });
+      return id;
+    };
+    const siGoc = window.setInterval.bind(window);
+    const ciGoc = window.clearInterval.bind(window);
+    const bo = (id) => {
+      const o = T.get(id);
+      if (!o) return false;
+      ct0(o.nat);
+      T.delete(id);
+      return true;
+    };
+    window.setTimeout = (fn, ms, ...a) => add(fn, ms, a, false);
+    window.setInterval = (fn, ms, ...a) => add(fn, ms, a, true);
+    window.clearTimeout = (id) => void (bo(id) || ct0(id));
+    window.clearInterval = (id) => void (bo(id) || ciGoc(id));
+
+    // --- tab bị che: Worker nhắc 10 lần/giây, chạy các hẹn giờ đã tới hạn ---
+    let w = null;
+    let nhip = 0;
+    const due = () => {
+      const now = Date.now();
+      const ids = [...T].filter(([, o]) => o.at <= now).sort((p, q) => p[1].at - q[1].at);
+      for (const [id] of ids)
+        try {
+          run(id);
+        } catch (e) {
+          console.error(e);
+        }
+      if (++nhip % 50 === 0) kenh();
+    };
+    // --- kênh dữ liệu nội bộ (RTCPeerConnection tự nối với chính nó) khi 🤖 bật và tab bị che ---
+    let pc = null;
+    const dong = () => {
+      if (pc) for (const p of pc) p.close();
+      pc = null;
+    };
+    async function kenh() {
+      try {
+        const h = document.getElementById('vbdlis-dien-nhanh-host');
+        const can = document.hidden && !!h && (h.getAttribute('data-auto') === '1' || h.getAttribute('data-busy') === '1');
+        if (!can) return dong();
+        if (pc && pc[0].connectionState !== 'failed' && pc[0].connectionState !== 'closed') return;
+        dong();
+        const a = new RTCPeerConnection();
+        const b = new RTCPeerConnection();
+        pc = [a, b];
+        a.onicecandidate = (e) => e.candidate && b.addIceCandidate(e.candidate).catch(() => {});
+        b.onicecandidate = (e) => e.candidate && a.addIceCandidate(e.candidate).catch(() => {});
+        a.createDataChannel('nhip');
+        await a.setLocalDescription(await a.createOffer());
+        await b.setRemoteDescription(a.localDescription);
+        await b.setLocalDescription(await b.createAnswer());
+        await a.setRemoteDescription(b.localDescription);
+      } catch (e) {
+        dong();
+      }
+    }
+    const xem = () => {
+      if (document.hidden && !w)
+        try {
+          const u = URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),100)'], { type: 'text/javascript' }));
+          w = new Worker(u);
+          URL.revokeObjectURL(u);
+          w.onmessage = () => document.hidden && due();
+          w.onerror = () => (w = null);
+          kenh();
+        } catch (e) {
+          w = null;
+        }
+      else if (!document.hidden) {
+        if (w) w.terminate();
+        w = null;
+        dong();
+      }
+    };
+    document.addEventListener('visibilitychange', xem);
+    xem();
+  } catch (e) {
+    console.warn('VBDLIS Điền Nhanh: không đặt được nhịp riêng', e);
+  }
+})();
 (() => {
   const HOST_ID = 'vbdlis-dien-nhanh-host';
   const isAlive = () => {
@@ -20,7 +128,7 @@
   const DEFAULT_DIEU_KIEN = 'Chưa đủ điều kiện cấp giấy';
   const KHONG_DOI = '(không đổi)';
   const DEAD_MSG = 'Tiện ích vừa được tải lại nên bảng này đã mất kết nối. Bấm biểu tượng tiện ích (Alt+Q) để mở bảng mới – dữ liệu vẫn còn nguyên.';
-  const PANEL_VERSION = '1.22.13'; // tăng mỗi lần sửa bảng – bảng khác phiên bản sẽ bị thay bằng bảng mới
+  const PANEL_VERSION = '1.22.40'; // tăng mỗi lần sửa bảng – bảng khác phiên bản sẽ bị thay bằng bảng mới
   // bảng đang hiện hay bạn đã ẩn (×) – trang tải lại khi bật Tự động hết thì chỉ mở lại bảng nếu bạn không ẩn
   const noteShown = (on) => {
     try {
@@ -339,11 +447,27 @@
     const s = tb && S.stage[String(tb.tb)];
     return s && s.xong ? 'xong' : s && s.hoan ? 'hoan' : s && (s.tn || s.don) ? 'tn' : 'chua';
   };
-  const STAGE_ICON = { chua: '○', tn: '◐', xong: '✓', hoan: '⏸' };
+  const STAGE_ICON = { chua: '○', tn: '◐', xong: '✓', hoan: '⏸', b1: '①', b2: '②', b3: '③', b4: '④', b5: '⑤' };
   // Trạng thái HIỆN cho bạn (bạn yêu cầu 23/11 – 4 mức): ○ Chưa xong (cả TB đã tiếp nhận / đã nhập đơn mà chưa chuyển lãnh đạo) →
   // ◐ Đã nhập nhưng chưa xong (đã Thực thi chuyển lãnh đạo) → ✓ Xong; ⏸ Tạm hoãn. Chỉ để hiện: chuỗi tự động vẫn dùng stageOf
   // (TB đã tiếp nhận chưa – không tiếp nhận lại TB đã tiếp nhận)
-  const STAGE_TEXT = { chua: 'Chưa xong', tn: 'Đã nhập nhưng chưa xong', xong: 'Xong', hoan: 'Tạm hoãn' };
+  const STAGE_TEXT = {
+    chua: 'Chưa xong', tn: 'Đã nhập nhưng chưa xong', xong: 'Xong', hoan: 'Tạm hoãn',
+    b1: 'Bước 1 – Tiếp nhận', b2: 'Bước 2 – Nhập đơn', b3: 'Bước 3 – Chờ lãnh đạo', b4: 'Bước 4 – Hoàn tất hồ sơ', b5: 'Bước 5 – Trả kết quả',
+  };
+  // (1.22.21 – bạn 03/12: “trạng thái … bước 1 bước 2 bước 3 bước 4 bước 5 để dễ bề quản lí, tb đang ở trạng thái nào thì làm ở trạng thái ấy”)
+  // Xã Bắc Lũng: trạng thái hiện = bước của hồ sơ trên VBDLIS (b1…b5) + ✓ Xong + ⏸ Tạm hoãn. Việt Yên giữ 4 mức cũ
+  const VIEWS = () => (isBL() ? ['b1', 'b2', 'b3', 'b4', 'b5', 'xong', 'hoan'] : ['chua', 'tn', 'xong', 'hoan']);
+  const viewStage = (tb) => {
+    if (!isBL()) return showStage(tb);
+    const st = stageOf(tb);
+    return st === 'xong' || st === 'hoan' ? st : `b${blBuoc(tb)}`;
+  };
+  // ⏸ kèm bước đang dở (vd. ⏸④)
+  const viewIcon = (tb) => {
+    const v = viewStage(tb);
+    return STAGE_ICON[v] + (isBL() && v === 'hoan' ? STAGE_ICON[`b${blBuoc(tb)}`] : '');
+  };
   const showStage = (tb) => {
     const st = stageOf(tb);
     if (st === 'xong' || st === 'hoan') return st;
@@ -421,7 +545,7 @@
         'tn', 'tnBy', 'don', 'donBy', 'lech', 'quet', 'quetBy', 'xong', 'xongBy', 'hoan', 'nhap', 'boQua',
         'cv', 'cvBy', 'ld', 'ldBy', 'trk', 'trkBy', 'tra', 'traBy', 'fwd', 'tnClick', 'htClick', 'kq', 'daDung', 'kd', 'traMiss', 'sot', 'chk', 'chkTry', 'dsNo', 'sotN', 'chkN', 'ldUnk', 'rd', 'bulkMiss',
         // (01/12) Bắc Lũng: chờ file, dấu từng việc bước 2 / bước 4 (số biên nhận sbn GIỮ – hồ sơ đã có trên VBDLIS)
-        'blWait', 'blLa', 'bl2stt', 'bl2ca', 'bl2ho', 'bl2hoN', 'bl2th', 'bl2lt', 'bl2htR', 'bl2so', 'bl4don', 'bl4pl', 'bl4gt', 'bl4lk', 'bl4iso', 'bl4P', 'bl4add',
+        'b3', 'b4', 'dat', 'blWait', 'blLa', 'bl2stt', 'bl2sttN', 'blThonN', 'bl2ca', 'bl2ho', 'bl2hoN', 'bl2th', 'bl2bo', 'bl2lt', 'bl2htR', 'bl2tr', 'bl2so', 'bl4don', 'bl4pl', 'bl4gt', 'bl4lk', 'bl4iso', 'bl4P', 'bl4add', 'bl4L', 'bl4KG', 'bl4ky', 'bl4tr', 'bl4plOk', 'bl4plL', 'bl5miss', 'bl2ve', 'bl4gtX', 'bl4xoa',
       ].forEach((k) => delete s[k]);
     } else if (stage === 'hoan') {
       delete s.xong;
@@ -520,6 +644,8 @@
     if (S.autoHold.has(id)) dropHold(id);
     if (S.resumeN) delete S.resumeN[id];
     const ack = (S.stage[id] || {}).ack;
+    // (1.22.32 – 03/12, TB 11132: đổi sang Bước 1 rồi đổi lại Bước 4 → mất số, 🤖 không tìm được hồ sơ) nhớ số cũ để lấy lại khi bạn đổi về Bước 2–5
+    const soCu = isBL() ? blSoOf(S.data.find((y) => String(y.tb) === id)) || (S.stage[id] || {}).soCu || '' : '';
     S.stage[id] = ack ? { ack } : {};
     if (isBL()) {
       // (01/12) Bắc Lũng: làm lại từ đầu = tiếp nhận lại (VBDLIS cấp số mới) → bỏ cả số biên nhận đã đọc lại
@@ -532,7 +658,7 @@
     markStage(id, 'chua', 'tay'); // ghi lại + bỏ nhớ TB 🤖 làm dở, bỏ tìm lại ở danh sách
     // (26/11) dấu “bạn vừa cho làm lại từ đầu”: màn hình còn hồ sơ cũ của TB này thì tiện ích KHÔNG tự đặt lại tình trạng (syncTo) – tới khi
     // 🤖 tiếp nhận lại / ghi được mốc mới
-    S.stage[id] = { ...(S.stage[id] || {}), rd: Date.now() };
+    S.stage[id] = { ...(S.stage[id] || {}), rd: Date.now(), ...(soCu ? { soCu } : {}) };
     saveStage(id);
     if (String(S.cur) === id) {
       setPtr(id); // TB đang chọn → con trỏ tiếp nhận về TB này, 🤖 tiếp nhận lại TB này trước
@@ -757,7 +883,7 @@ pre{white-space:pre-wrap;font:11.5px/1.4 Consolas,monospace;background:#f8fafc;b
 .pn.dlgopen{min-height:min(460px,calc(100vh - 90px))}
 .pn.min .dlg{display:none}.pn.min.dlgopen{min-height:0}
 .prog{font-size:11.5px}.prog .btn{padding:2px 7px}
-.cvx{border:1px solid #e2e8f0;border-radius:8px;padding:8px 8px 2px;margin-bottom:8px}.cvx .row{margin-bottom:5px}.cvx-info{font-size:11px;color:#64748b;margin:-1px 0 6px;line-height:1.4}.cvx-info:empty{display:none}.cvx-chips{display:flex;flex-wrap:wrap;gap:5px;padding-top:7px;margin-bottom:6px;border-top:1px solid #f1f5f9}.cvx-chip{font:inherit;font-size:12px;border:0;padding:2px 9px;border-radius:999px;background:#f1f5f9;color:#334155;cursor:pointer;width:auto}.cvx-chip b{font-variant-numeric:tabular-nums;margin-right:3px}.cvx-chip small{opacity:.8}.cvx-chip:hover{filter:brightness(.95)}.cvx-chip.xong{background:#dcfce7;color:#166534}.cvx-chip.tn{background:#fef3c7;color:#92400e}.cvx-chip.hoan{background:#ffe4e6;color:#9f1239}.cvx-chip.chua{background:#e0f2fe;color:#075985}.cvx-ptr{font-size:11px;color:#64748b;align-self:center}.cvx-tools .btn{padding:2px 7px;font-size:11.5px}.cvx-act #autoBtn{flex:1}.cvd{margin:2px 0 6px;border:1px solid #e2e8f0;border-radius:8px;padding:0 8px}.cvd>summary{cursor:pointer;color:#0f766e;font-size:12.5px;padding:6px 0;margin:0}.cvd[open]{padding-bottom:6px}.cvd[open]>summary{border-bottom:1px solid #f1f5f9;margin-bottom:6px}.cvd .sumv{color:#64748b;font-weight:400}.cvd .sumv.no{color:#b91c1c;font-weight:600}.cvd ol{margin:2px 0 4px 18px;padding:0;font-size:11.5px;color:#475569}.cvd ol li{margin:2px 0}.cvd .opt select{margin-top:3px}.cvd h5{font-size:11.5px;color:#475569;margin:8px 0 2px;font-weight:600}.cvd h5:first-of-type{margin-top:0}
+.cvx{border:1px solid #e2e8f0;border-radius:8px;padding:8px 8px 2px;margin-bottom:8px}.cvx .row{margin-bottom:5px}.cvx-info{font-size:11px;color:#64748b;margin:-1px 0 6px;line-height:1.4}.cvx-info:empty{display:none}.cvx-chips{display:flex;flex-wrap:wrap;gap:5px;padding-top:7px;margin-bottom:6px;border-top:1px solid #f1f5f9}.cvx-chip{font:inherit;font-size:12px;border:0;padding:2px 9px;border-radius:999px;background:#f1f5f9;color:#334155;cursor:pointer;width:auto}.cvx-chip b{font-variant-numeric:tabular-nums;margin-right:3px}.cvx-chip small{opacity:.8}.cvx-chip:hover{filter:brightness(.95)}.cvx-chip.xong{background:#dcfce7;color:#166534}.cvx-chip.tn{background:#fef3c7;color:#92400e}.cvx-chip.hoan{background:#ffe4e6;color:#9f1239}.cvx-chip.chua,.cvx-chip.b1{background:#e0f2fe;color:#075985}.cvx-chip.b2{background:#e0e7ff;color:#3730a3}.cvx-chip.b3{background:#f1f5f9;color:#475569}.cvx-chip.b4{background:#fef3c7;color:#92400e}.cvx-chip.b5{background:#ffedd5;color:#9a3412}.cvx-ptr{font-size:11px;color:#64748b;align-self:center}.cvx-tools .btn{padding:2px 7px;font-size:11.5px}.cvx-act #autoBtn{flex:1}.cvd{margin:2px 0 6px;border:1px solid #e2e8f0;border-radius:8px;padding:0 8px}.cvd>summary{cursor:pointer;color:#0f766e;font-size:12.5px;padding:6px 0;margin:0}.cvd[open]{padding-bottom:6px}.cvd[open]>summary{border-bottom:1px solid #f1f5f9;margin-bottom:6px}.cvd .sumv{color:#64748b;font-weight:400}.cvd .sumv.no{color:#b91c1c;font-weight:600}.cvd ol{margin:2px 0 4px 18px;padding:0;font-size:11.5px;color:#475569}.cvd ol li{margin:2px 0}.cvd .opt select{margin-top:3px}.cvd h5{font-size:11.5px;color:#475569;margin:8px 0 2px;font-weight:600}.cvd h5:first-of-type{margin-top:0}
 .evt{background:#ecfdf5;border:1px solid #a7f3d0;border-radius:6px;padding:5px 8px;margin-bottom:6px}
 .evt.warn{background:#fffbeb;border-color:#fde68a}
 .evt .btn{padding:1px 7px;margin-left:4px}
@@ -808,7 +934,7 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
       <div class="row" id="stageRow"><span class="muted" style="flex:none">Trạng thái</span><select id="tbStage" title="Tiện ích tự đánh dấu: ○ Chưa xong tới khi Thực thi chuyển lãnh đạo (đã tiếp nhận, đã nhập đơn vẫn là Chưa xong – dòng bên cạnh ghi giờ từng bước); ◐ Đã nhập nhưng chưa xong khi đã chuyển lãnh đạo; ✓ Xong khi Trả hồ sơ xong (đã ở bước Trả kết quả mà chưa trả xong vẫn là ◐). Sai thì sửa tay ở đây."><option value="chua">○ Chưa xong</option><option value="tn">◐ Đã nhập nhưng chưa xong (đã chuyển lãnh đạo)</option><option value="xong">✓ Xong</option><option value="hoan">⏸ Tạm hoãn</option><option value="redo">↺ Làm lại từ Tiếp nhận hồ sơ (xóa lịch sử)</option></select></div>
       <div id="stageInfo" class="cvx-info"></div>
       <div class="cvx-chips" id="progTxt"></div>
-      <div class="row cvx-tools" id="progRow"><button class="btn" id="scanQBtn" style="display:none" title="Hàng chờ file quét (DDK, TBXN) – bấm để xem">📎 0</button><button class="btn bulk" id="bulkBtn" title="Soát hàng loạt">⚡ Soát loạt</button><button class="btn" id="nextTodo" title="Chọn TB chưa tiếp nhận tiếp theo">→ TB chưa làm</button><span class="sp"></span><button class="btn" id="progList" title="Bảng tiến độ tất cả TB – lọc TB chưa xong, xuất ra Excel">☰ Tiến độ</button></div><div class="row cvx-tools" id="q4Row"><button class="btn" id="q4Btn" title="Ở Danh sách hồ sơ thụ lý: mở từng hồ sơ đang ở bước “4. Chuyên viên hoàn tất hồ sơ” và “2. Chuyên viên” (mọi trang), đọc số biên nhận, tên + số căn cước, số tờ, số thửa rồi Đóng – không lưu gì trên VBDLIS. Quét hết thì xuất Excel.">📋 Quét bước 4 → Excel</button><button class="btn" id="q4Xls" style="display:none" title="Xuất Excel phần đã đọc">⬇ Excel</button><button class="btn" id="q4Clr" style="display:none" title="Xóa kết quả quét để quét lại từ đầu">↺</button></div>
+      <div class="row cvx-tools" id="progRow"><button class="btn" id="scanQBtn" style="display:none" title="Hàng chờ file quét (DDK, TBXN) – bấm để xem">📎 0</button><button class="btn bulk" id="bulkBtn" title="Soát hàng loạt">⚡ Soát loạt</button><button class="btn" id="nextTodo" title="Chọn TB chưa tiếp nhận tiếp theo">→ TB chưa làm</button><span class="sp"></span><button class="btn" id="progList" title="Bảng tiến độ tất cả TB – lọc TB chưa xong, xuất ra Excel">☰ Tiến độ</button></div><div class="row cvx-tools" id="q4Row"><button class="btn" id="q4Btn" title="Ở Danh sách hồ sơ thụ lý: mở từng hồ sơ đang ở bước “4. Chuyên viên hoàn tất hồ sơ” và “2. Chuyên viên” (mọi trang), đọc số biên nhận, tên + số căn cước, số tờ, số thửa rồi Đóng – không lưu gì trên VBDLIS. Quét hết thì xuất Excel.">📋 Quét bước 4 → Excel</button><button class="btn" id="ilBtn" style="display:none" title="Ở Danh sách hồ sơ thụ lý (Xã Bắc Lũng): tìm các hồ sơ ghi “Đã kết ISO” (chỉ đọc), hiện số lượng cho bạn xem; bạn bấm ▶ thì: bước 4 tích hết các ô → Chuyển tiếp “5. Trả kết quả” → Trả hồ sơ.">✅ Đã kết ISO → Trả hồ sơ</button><button class="btn" id="q4Xls" style="display:none" title="Xuất Excel phần đã đọc">⬇ Excel</button><button class="btn" id="q4Clr" style="display:none" title="Xóa kết quả quét để quét lại từ đầu">↺</button></div>
     </div>
     <div class="evt" id="evt" style="display:none"></div>
     <div class="row cvx-act"><button class="btn auto run" id="autoBtn" title="🤖 Tự động hết (25/11: thay nút 🤖): bấm BẬT là tiện ích chạy hết ngay từ màn hình đang mở (tiếp nhận → nhập đơn → chuyển lãnh đạo → tìm hồ sơ → trả hồ sơ, hết TB này sang TB khác); bấm TẮT là dừng. Tự bấm Lưu, Lưu hồ sơ, Lưu thông tin đăng ký, Hoàn tất, tác vụ 2–3, Chuyển tiếp / Thực thi (đúng tài khoản trong cài đặt), Trả hồ sơ. Ô lệch / hộp hỏi lạ / lỗi thì dừng, kêu ting chờ bạn. Kết ISO: chỉ khi bạn bật “Tự Kết ISO” (tab Biên nhận).">🤖 Tự động: TẮT</button><button class="btn cvonly" id="dataBtn" title="Nạp / xuất dữ liệu TB bằng file CSV, xóa TB">Dữ liệu</button><button class="btn cvonly" id="resetDone" title="Xóa dấu ✓ “đã điền” các mục của TB này (biên nhận, chủ, thửa) để điền lại">Xóa dấu ✓</button></div>
@@ -2082,6 +2208,19 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
   }
 
   const whoOf = (x) => (x && ((x.nguoiNop && x.nguoiNop.hoTen) || (x.chu && x.chu[0] && x.chu[0].hoTen))) || '';
+  // ô Trạng thái: các mức theo Xã/Phường đang làm (Bắc Lũng: Bước 1…5)
+  let stageHtml0 = null;
+  function stageOpts(ss) {
+    if (ss.dataset.u === UNIT) return;
+    if (!stageHtml0) stageHtml0 = { h: ss.innerHTML, t: ss.title };
+    ss.dataset.u = UNIT;
+    ss.innerHTML = isBL()
+      ? VIEWS().map((v) => `<option value="${v}">${STAGE_ICON[v]} ${esc(STAGE_TEXT[v])}</option>`).join('') + '<option value="redo">↺ Làm lại từ Tiếp nhận hồ sơ (xóa lịch sử)</option>'
+      : stageHtml0.h;
+    ss.title = isBL()
+      ? 'TB đang ở bước nào của VBDLIS thì 🤖 làm bước đó. Tiện ích tự đổi theo trang (Quy trình xử lý, cột Bước XL của danh sách). Sai thì đổi tay ở đây: Bước 2 = nhập đơn; Bước 3 = chờ lãnh đạo ký (🤖 chỉ tìm xem đã trả về chưa); Bước 4 = hoàn tất hồ sơ; Bước 5 = Trả hồ sơ. Bước 1 = tiếp nhận LẠI từ đầu (xóa lịch sử, hỏi trước).'
+      : stageHtml0.t;
+  }
   // phần đầu bảng: danh sách TB (kèm ○ ◐ ✓), trạng thái TB đang chọn, số đếm tiến độ, ghi chú / cảnh báo trùng thửa
   function renderTop() {
     const tb = curTB();
@@ -2091,20 +2230,25 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
       ? S.data
           .map(
             (x) =>
-              `<option value="${esc(x.tb)}">${STAGE_ICON[showStage(x)]} TB ${esc(x.tb)} – ${esc(whoOf(x))} (${(x.thua || []).length} thửa)${dups.has(String(x.tb)) ? ' ⚠ trùng thửa' : ''}</option>`
+              `<option value="${esc(x.tb)}">${viewIcon(x)} TB ${esc(x.tb)} – ${esc(whoOf(x))} (${(x.thua || []).length} thửa)${dups.has(String(x.tb)) ? ' ⚠ trùng thửa' : ''}</option>`
           )
           .join('')
       : '<option>(chưa có dữ liệu)</option>';
     if (tb) sel.value = String(tb.tb);
-    const cnt = { chua: 0, tn: 0, xong: 0, hoan: 0 };
-    S.data.forEach((x) => cnt[showStage(x)]++);
+    const cnt = Object.fromEntries(VIEWS().map((v) => [v, 0]));
+    S.data.forEach((x) => cnt[viewStage(x)]++);
     // trong số “Chưa xong”: bao nhiêu TB đã tiếp nhận trên VBDLIS (chưa chuyển lãnh đạo)
     const nTn = S.data.filter((x) => showStage(x) === 'chua' && stageOf(x) === 'tn').length;
     // (27/11) ô đếm theo trạng thái – bấm ô nào thì mở bảng Tiến độ lọc sẵn trạng thái đó
     const chipB = (k, n, t, more) => `<button class="cvx-chip ${k}" data-pf="${k}" title="Bấm để xem các TB “${STAGE_TEXT[k]}” trong bảng Tiến độ"><b>${n}</b>${t}${more || ''}</button>`;
     const ptr = S.curBy === 'auto' && recvTB() && String(recvTB().tb) !== String((tb || {}).tb) ? `<span class="cvx-ptr">con trỏ tiếp nhận: TB ${esc(recvTB().tb)}</span>` : '';
     $('#progTxt').innerHTML = S.data.length
-      ? chipB('xong', cnt.xong, 'xong') +
+      ? isBL()
+        ? VIEWS()
+            .filter((v) => cnt[v] || /^b/.test(v))
+            .map((v) => chipB(v, cnt[v], /^b/.test(v) ? `bước ${v[1]}` : v === 'xong' ? 'xong' : 'tạm hoãn'))
+            .join('') + ptr
+        : chipB('xong', cnt.xong, 'xong') +
         chipB('tn', cnt.tn, 'đã nhập chưa xong') +
         (cnt.hoan ? chipB('hoan', cnt.hoan, 'tạm hoãn') : '') +
         chipB('chua', cnt.chua, 'chưa xong', nTn ? ` <small>(${nTn} đã tiếp nhận)</small>` : '') +
@@ -2112,7 +2256,8 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
       : '';
     $('#progTxt').style.display = S.data.length ? '' : 'none';
     const ss = $('#tbStage');
-    ss.value = tb ? showStage(tb) : 'chua';
+    stageOpts(ss);
+    ss.value = tb ? viewStage(tb) : VIEWS()[0];
     ss.disabled = !tb || !!S.running;
     const s = tb && S.stage[String(tb.tb)];
     const info = s
@@ -2770,7 +2915,7 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
   }
   // TB của chữ ký màn hình (bộ theo dõi): 'tn:1850', 'don:1850:…', 'qt:cv:1850:…', 'kq:1850:…', 'hs:1850:…', 'dsl:1850'…
   const sigTb = (sig) => {
-    const m = /^(?:tn|don|kq|tra|ldx|next|hs|dsl|cho|resume|qt:(?:tn|cv)|bl(?:tn|hs|qt1|qt2|don|kq|go|cho|res)):(\d+)/.exec(sig || ''); // (01/12) + Bắc Lũng
+    const m = /^(?:tn|don|kq|tra|ldx|next|hs|dsl|cho|resume|qt:(?:tn|cv)|bl(?:tn|hs|qt1|qt2|don|kq|go|cho|res|tra)):(\d+)/.exec(sig || ''); // (01/12) + Bắc Lũng
     return m ? m[1] : '';
   };
   // ---------- 🤖 chạy liên tục (bạn yêu cầu 24/11: “tự động liên tục không được dừng; popup lỗi chưa dạy thì mới dừng; lỗi đã dạy thì làm đúng
@@ -2811,8 +2956,13 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
     return `🤖 vướng ở bước “${t || 'tự động'}” – xem dòng báo của lần chạy; sửa xong bỏ tạm hoãn để 🤖 làm lại`;
   };
   // hộp báo LỖI bạn đã dạy (tab Trường) vừa được bấm theo mẫu → bước đang làm chưa xong (không coi là đã qua): báo lỗi để TB này tạm hoãn
+  // (1.22.21) câu trong hộp báo lỗi (số dài như CCCD che bớt) – để biết trang báo gì khi TB bị ⏸
+  const boxSaid = (hit) => {
+    const s = String(hit.text || '').replace(/\s+/g, ' ').replace(/\d{9,}/g, (d) => `…${d.slice(-4)}`).trim().slice(0, 140);
+    return s && s !== hit.title ? ` (hộp ghi: ${s})` : '';
+  };
   const taughtErr = (hit) =>
-    new Error(`trang báo lỗi “${String(hit.title || '').slice(0, 60)}” – tiện ích đã bấm “${hit.btn}” ${hit.agree ? '(đồng ý hết)' : 'theo hộp bạn dạy'}; bước này chưa xong`);
+    new Error(`trang báo lỗi “${String(hit.title || '').slice(0, 60)}” – tiện ích đã bấm “${hit.btn}” ${hit.agree ? '(đồng ý hết)' : 'theo hộp bạn dạy'}; bước này chưa xong${boxSaid(hit)}`);
   // dấu tạm giữ đã được thả chưa (bạn đã tự làm bước tiện ích chờ)
   function holdFree(id, h) {
     if (h.kind === 'tt') {
@@ -2828,9 +2978,9 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
       // bạn tự bấm: có câu báo thành công → ghi xong bước đó; chưa có → ghi “đang chuyển” (bước sau kiểm lại, không bấm lại). Kết ISO: chỉ thả dấu
       if (h.k && h.k !== 'iso') {
         const f0 = (S.stage[String(id)] || {}).fwd;
+        // (1.22.18) Bắc Lũng như Việt Yên: chuyển bước 5 xong chưa phải ✓ – 🤖 còn Trả hồ sơ
         if (ok) {
           markStage(id, h.k, 'auto');
-          if (isBL() && h.k === 'trk') markStage(id, 'tra', 'auto'); // (01/12) Bắc Lũng: chuyển bước 5 xong = ✓ Xong
         }
         // dấu do bộ theo dõi cú bấm của bạn ghi (user) → để bộ theo dõi đó kết luận (Hủy / lỗi / xong), không ghi đè
         else if (!(f0 && f0.k === h.k && f0.user))
@@ -5620,9 +5770,9 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
       if (s.hoan) throw ask(`TB ${tb.tb} đang tạm hoãn – tiện ích không trả hồ sơ`, actBtn('unHoan', tb.tb, `Bỏ tạm hoãn, chạy TB ${tb.tb}`));
       if (!s.trk) markStage(tb.tb, 'trk', 'suy'); // Quy trình “Trả hồ sơ” hiện ra = đã sang bước Trả kết quả
       cur.ok(`${so} – TB ${tb.tb}`);
-      let iso = q.rows.find((r) => qtKindOf(r) === 'iso');
+      let iso = q.rows.find((r) => qtKindOf(r) === 'iso') || { chk: { checked: true } }; // (1.22.18) Bắc Lũng: Quy trình bước 5 có thể chỉ có “Trả hồ sơ”
       let tra = q.rows.find((r) => qtKindOf(r) === 'tra');
-      if (!iso.chk.checked && isoAuto() && !s.tra && !tra.chk.checked) {
+      if (!iso.chk.checked && (isoAuto() || (isBL() && AUTO())) && !s.tra && !tra.chk.checked) {
         const q3 = await runIso(q);
         if (!q3) return;
         q = q3;
@@ -5784,7 +5934,8 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
       tailOk = `<div class="hint">${good ? `✓ TB ${esc(tb.tb)} xong (đã Trả hồ sơ).` : 'Xong bước Trả hồ sơ của hồ sơ này.'}</div>`;
       tailNeed = '-';
       // làm tiếp TB khác (bạn yêu cầu 22/11): còn TB chờ ở Danh sách hồ sơ thụ lý → về Xử lý công việc tìm tiếp; không còn → TB chưa tiếp nhận
-      if (good && AUTO()) {
+      if (good && AUTO() && !isBL()) {
+        // (Bắc Lũng: TB tiếp theo do blScreen chọn)
         await sleep(1500);
         const ps = sweepList();
         if (ps.length) {
@@ -6599,6 +6750,7 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
       tickQt,
       thuaTonTai,
       runIso: (q) => runIso(q),
+      runTra: (q) => runTra(q), // (1.22.18) bước 5 Bắc Lũng: đúng phần Trả hồ sơ của Việt Yên
       closeDonBack: () => closeDonBack(true),
       tail: (html, need) => {
         tailOk = html || '';
@@ -7991,11 +8143,41 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
       deletedTbs.delete(String(x.tb)); // nạp lại TB đã xóa → cho lưu bình thường
       delete del[String(x.tb)];
     });
+    const b35 = items.filter((x) => x.buoc35).map((x) => [x, x.buoc35]);
+    items.forEach((x) => delete x.buoc35);
     S.data = arr;
     setPtr(items[0].tb);
     await store.set({ tbData: S.data, tbDeleted: del });
+    // (1.22.21) “Bước 3” / “Bước 5” (CSV tiện ích xuất ở máy khác): TB chưa có mốc nào → đặt đúng bước
+    if (isBL()) b35.forEach(([x, n]) => blSoOf(x) && !Object.keys(blSt(x)).some((k) => k !== 'ack') && blDat(x, n, 'tay'));
     // (01/12) Bắc Lũng: TB ghi “Bước 4 – đã có trên VBDLIS” → ◐ ngay (đã chuyển lãnh đạo): 🤖 KHÔNG tiếp nhận lại, nhận hồ sơ ở bước 4
     let nB4 = 0;
+    // (1.22.16) “Bước 2 – đã tiếp nhận (nhập đơn)” → mốc đã chuyển chuyên viên do nạp file: 🤖 KHÔNG tiếp nhận lại, mở hồ sơ theo Số biên nhận và nhập đơn.
+    // TB có mốc thật từ bước lãnh đạo trở đi / đang làm bước 4 → giữ nguyên, báo. ⏸ của TB chưa qua bước 2 (lỗi bước 2 ở bản trước, bạn tạm hoãn vì lỗi đó)
+    // → bỏ, làm lại
+    let nB2 = 0;
+    const keepB2 = [];
+    if (isBL())
+      for (const x of items) {
+        if (!x.buoc2) continue;
+        const id = String(x.tb);
+        const s = S.stage[id] || {};
+        // mốc ◐ bạn đặt tay hàng loạt (chưa có mốc nhập đơn xong) cũng theo file – số liệu file đọc từ VBDLIS
+        const thatSau = (s.ld && !(s.ldBy === 'csv' || (s.ldBy === 'tay' && !s.don))) || s.trk || s.tra || s.xong || Object.keys(s).some((k) => /^bl4/.test(k));
+        if (thatSau) {
+          keepB2.push(id);
+          continue;
+        }
+        if (s.ld) {
+          // ◐ do lần nạp trước ghi nhầm “Bước 4” / đặt tay → bỏ
+          const s2 = { ...s };
+          for (const k of ['ld', 'ldBy', ...(s.cvBy === 'suy' || s.cvBy === 'csv' ? ['cv', 'cvBy'] : []), ...(s.tnBy === 'csv' ? ['tn', 'tnBy'] : [])]) delete s2[k];
+          S.stage[id] = s2;
+        }
+        if (s.hoan || S.autoHold.has(id)) blUnhold(id);
+        markStage(id, 'cv', 'csv');
+        nB2++;
+      }
     if (isBL())
       for (const x of items) {
         if (!x.buoc4) continue;
@@ -8014,7 +8196,7 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
         const id = String(x.tb);
         const s = S.stage[id] || {};
         if (!Object.keys(s).length) continue;
-        const csvOnly = (!s.ld || s.ldBy === 'csv') && (!s.tn || s.tnBy === 'csv');
+        const csvOnly = (!s.ld || s.ldBy === 'csv') && (!s.tn || s.tnBy === 'csv') && (!s.cv || /^(csv|suy)$/.test(s.cvBy || ''));
         if (blSoOf(x) || s.sbn || s.tnClick || !csvOnly || Object.keys(s).some((k) => /^(bl2|bl4|don$|trk$|tra$|xong$|fwd$)/.test(k))) {
           keepB1.push(id);
           continue;
@@ -8027,6 +8209,8 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
     return {
       text:
         `Đã nạp ${items.length} TB (${items.map((x) => x.tb).join(', ')}). Tổng cộng ${S.data.length} TB.` +
+        (nB2 ? ` ${nB2} TB đã tiếp nhận trên VBDLIS, đang ở bước 2 – 🤖 không tiếp nhận lại, làm từ nhập đơn (TB đang ⏸ ở bước 2 đã bỏ tạm hoãn).` : '') +
+        (keepB2.length ? ` ${keepB2.length} TB ghi “Bước 2” nhưng đã qua bước đó (TB ${keepB2.slice(0, 8).join(', ')}${keepB2.length > 8 ? '…' : ''}) – giữ nguyên tiến độ.` : '') +
         (nB4 ? ` ${nB4} TB hồ sơ đã có trên VBDLIS (bước 4) → ◐ – 🤖 không tiếp nhận lại, tự nhận hồ sơ ở Danh sách hồ sơ thụ lý (bước 4) theo CCCD chủ hộ + thửa trong đơn rồi đính file.` : '') +
         (nB1 ? ` ${nB1} TB hồ sơ chưa có trên VBDLIS → về ○ Chưa xong – 🤖 làm từ bước 1 (tiếp nhận).` : '') +
         (keepB1.length ? ` ⚠ Giữ nguyên tiến độ (đã có số hồ sơ / đã làm trên VBDLIS – không tiếp nhận lại): TB ${keepB1.join(', ')}.` : '') +
@@ -8179,7 +8363,10 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
       }
       let o = by.get(tb);
       if (!o) by.set(tb, (o = { tb, chu: [], thua: [], tbv: {}, nop: null }));
-      if (isBL() && v.tienDo && /buoc\s*4|da co tren vbdlis/.test(norm(v.tienDo))) o.b4 = 1;
+      // (1.22.16) “Bước 2 – đã tiếp nhận (nhập đơn)” = hồ sơ đang ở bước 2 chuyên viên: 🤖 không tiếp nhận lại, làm từ nhập đơn
+      if (isBL() && v.tienDo && /buoc\s*2\b/.test(norm(v.tienDo))) o.b2 = 1;
+      else if (isBL() && v.tienDo && /buoc\s*4|da co tren vbdlis/.test(norm(v.tienDo))) o.b4 = 1;
+      else if (isBL() && v.tienDo && /buoc\s*[35]\b/.test(norm(v.tienDo))) o.b35 = +/buoc\s*([35])/.exec(norm(v.tienDo))[1]; // (1.22.21) CSV xuất từ máy khác
       // (1.22.6 – bạn 01/12: “đây là file chưa làm gì từ bước 1 đến 5”) “○ Chưa xong – làm từ bước 1” = hồ sơ CHƯA có trên VBDLIS
       else if (isBL() && v.tienDo && /chua xong|chua lam|lam tu buoc 1|chua co tren vbdlis/.test(norm(v.tienDo))) o.b1 = 1;
       XL_TB.forEach((k) => {
@@ -8197,7 +8384,9 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
     let fixed = 0;
     for (const o of by.values()) {
       const x = { tb: o.tb };
-      if (o.b4) x.buoc4 = 1; // hồ sơ đã có trên VBDLIS, đang ở bước 4 (nạp xong → ◐, 🤖 nhận hồ sơ ở bước 4)
+      if (o.b2) x.buoc2 = 1;
+      else if (o.b35) x.buoc35 = o.b35;
+      else if (o.b4) x.buoc4 = 1; // hồ sơ đã có trên VBDLIS, đang ở bước 4 (nạp xong → ◐, 🤖 nhận hồ sơ ở bước 4)
       else if (o.b1) x.lamTuDau = 1; // (1.22.6) hồ sơ chưa có trên VBDLIS → nạp xong về ○, 🤖 làm từ bước 1 (tiếp nhận)
       XL_TB.forEach((k) => {
         if (!o.tbv[k]) return;
@@ -8489,7 +8678,7 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
       // cột Tiến độ: hàng Người nộp = trạng thái TB (như ☰ Tiến độ); hàng chủ / thửa = đã nhập lên VBDLIS chưa (sửa mục đã nhập thì
       // phải sửa tay trên VBDLIS)
       const dn = (k) => !!S.done[`${x.tb}|${k}`];
-      const st = showStage(x);
+      const st = viewStage(x);
       const n = x.nguoiNop || {};
       line('Người nộp', { ...tbv, hoTen: n.hoTen, soGiayTo: n.soGiayTo, diaChi: n.diaChi }, [...ck.tb, ...ck.nop], `${STAGE_ICON[st]} ${STAGE_TEXT[st]}`);
       (x.chu || []).forEach((p, i) =>
@@ -8641,8 +8830,8 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
         const vyAddr = items.some((x) => /viet yen/.test(addrOf(x)));
         // (1.22.8) Bắc Lũng cũng có số KH – 🤖 gõ “KH 2959.07498.<tờ>.<thửa>-…” ở bước 1: số KH 2959.07498 = Bắc Lũng; số KH khác (Việt Yên 07777…) = đơn vị khác
         const khRaw = (x) => String(x.soBienNhan || '');
-        const blKh = items.some((x) => /kh\s*2959\.07498/i.test(khRaw(x)));
-        const khSbn = items.some((x) => /(^|[^a-z])kh\s*\d/i.test(khRaw(x)) && !/kh\s*2959\.07498/i.test(khRaw(x)));
+        const blKh = items.some((x) => /kh[\s.]*2959\.07498/i.test(khRaw(x)));
+        const khSbn = items.some((x) => /(^|[^a-z])kh[\s.]*\d/i.test(khRaw(x)) && !blSoKey(khRaw(x))); // (1.22.16) kể cả “KH.2959.<tờ>.<thửa>” của Bắc Lũng
         // Phường/Xã Bắc Lũng do FILE ghi (không phải tự điền lúc nạp) → tin cột đó, không đoán theo địa chỉ
         const fileBl = items.some((x) => blRow(x) && !((items.fills && items.fills.get(x.tb)) || []).some((s) => /Phường\/Xã/.test(s) && /Bắc Lũng/.test(s)));
         if (!isBL() && (items.some(blRow) || blKh || (!items.some(otherRow) && !khSbn && blAddr && !vyAddr)))
@@ -8678,7 +8867,7 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
         // giữ các ô file không có cột (vd. ô riêng của dữ liệu cũ); nội dung y hệt → giữ nguyên (không mất dấu ✓)
         const keep = {};
         Object.keys(old).forEach((key) => {
-          if (!XL_KNOWN.has(key) && !(key in x0) && !(key === 'buoc4' && x0.lamTuDau) && !(key === 'lamTuDau' && x0.buoc4)) keep[key] = old[key];
+          if (!XL_KNOWN.has(key) && !(key in x0) && !(/^(buoc2|buoc4|lamTuDau)$/.test(key) && (x0.buoc2 || x0.buoc4 || x0.lamTuDau))) keep[key] = old[key];
         });
         x = { ...x, ...keep };
         if (xlCanon(x) === xlCanon(old)) return same++;
@@ -8700,11 +8889,13 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
             fill,
             lines: [
               `${(x.chu || []).length} chủ, ${(x.thua || []).length} thửa${
-                x.buoc4 ? ' · ◐ hồ sơ đã có trên VBDLIS (bước 4) – 🤖 không tiếp nhận lại' : x.lamTuDau ? ' · ○ hồ sơ chưa có trên VBDLIS – 🤖 làm từ bước 1 (tiếp nhận)' : ''
+                x.buoc2 ? ' · hồ sơ đã tiếp nhận, đang ở bước 2 – 🤖 không tiếp nhận lại, làm từ nhập đơn' : x.buoc4 ? ' · ◐ hồ sơ đã có trên VBDLIS (bước 4) – 🤖 không tiếp nhận lại' : x.lamTuDau ? ' · ○ hồ sơ chưa có trên VBDLIS – 🤖 làm từ bước 1 (tiếp nhận)' : ''
               }`,
             ],
             warn: [],
           };
+      if (old && x.buoc2 && !old.buoc2)
+        (row.lines = row.lines || []).push('hồ sơ đang ở bước 2 trên VBDLIS – nạp xong 🤖 làm từ nhập đơn (không tiếp nhận lại); TB đang ⏸ ở bước 2 được bỏ tạm hoãn; TB đã qua bước 2 thì giữ nguyên');
       if (old && x.lamTuDau && !old.lamTuDau)
         (row.lines = row.lines || []).push('○ hồ sơ chưa có trên VBDLIS – nạp xong TB về ○ Chưa xong, 🤖 làm từ bước 1 (tiếp nhận); TB đã có số hồ sơ / đã làm thì giữ nguyên');
       rows.push(row);
@@ -8930,6 +9121,7 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
             '• bước 1 – Tiếp nhận hồ sơ (Phường/Xã, Quy trình, người nộp, giấy tờ “Đơn đăng ký+GT” + tải file TB đã ký của thửa đầu, tích một cửa), Lưu hồ sơ, Đồng ý → Xử lý hồ sơ → Chuyển tiếp “2. Chuyên viên” (chính tài khoản này) → Thực thi',
             `• bước 2 – Nhập đăng ký (số thứ tự hồ sơ, hộ gia đình, các thửa, Lưu thông tin đăng ký, Hoàn tất) → Chuyển tiếp “3. Lãnh đạo UBND xã” (“${S.opts.blLD || '(chưa đặt)'}”) → Thực thi`,
             '• bước 4 (lãnh đạo trả về) – Cập nhật dữ liệu pháp lý, Giấy tờ đính kèm (tải file đơn + TB đã ký số, tích một cửa), Lưu kho hồ sơ quét, Kết ISO → Chuyển tiếp “5. Trả kết quả” → Thực thi',
+            '• TB có file KH 2959.07498.….DDK / .TBXN: bước 1 không thêm giấy tờ, không tải file; bước 4 chỉ tải DDK + TBXN vào Lưu kho',
             '• làm hết TB “Chưa xong” (bước 1, 2) rồi mới làm TB “Đã nhập nhưng chưa xong” (bước 4)',
             '',
             'TB vướng → ⏸ tạm hoãn, làm TB khác. Hộp hỏi lạ → dừng chờ bạn.',
@@ -9337,18 +9529,25 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
         const lyDo = prompt(`Lý do tạm hoãn TB ${tb.tb} (vd. chưa rõ chủ, chờ hỏi lại…) – lý do được lưu cả trong file sao lưu tiến độ, đừng ghi tên hay số CCCD:`, '');
         if (lyDo === null) return renderTop(); // bấm Hủy → giữ trạng thái cũ
         markStage(tb.tb, 'hoan', 'tay', { lyDo: lyDo.trim() });
+      } else if (/^b[2-5]$/.test(v)) {
+        const why = blDatTay(tb, +v[1]);
+        if (why) {
+          renderTop();
+          return setStatus(why, true);
+        }
       } else if (v === 'tn') {
         // ◐ Đã nhập nhưng chưa xong = đã chuyển lãnh đạo (ghi mốc chuyển lãnh đạo; bỏ dấu Xong / đã Trả hồ sơ nếu có – 🤖 làm lại chặng cuối)
         S.stage[id] = s0.xong || s0.tra ? unXongTay(s0) : { ...s0 }; // TB chưa trả: giữ dấu đang Trả hồ sơ / không thấy
         markStage(tb.tb, 'ld', 'tay');
-      } else if (v === 'chua' || v === 'redo') {
+      } else if (v === 'chua' || v === 'redo' || v === 'b1') {
         // ○ Chưa xong / ↺ làm lại = làm lại TỪ ĐẦU: xóa hết lịch sử, 🤖 quay về Tiếp nhận hồ sơ (hỏi một lần nếu TB đã có lịch sử)
-        if (hasHistory(id) && !confirm(`TB ${tb.tb}${s0.tn ? ` (tiếp nhận lúc ${fmtTime(s0.tn)})` : ''}: ${redoWarn()} Đồng ý?`)) return renderTop();
+        if (blCoSo(tb) && !confirm(blB1Hoi([tb]))) return renderTop();
+        if (!blCoSo(tb) && hasHistory(id) && !confirm(`TB ${tb.tb}${s0.tn ? ` (tiếp nhận lúc ${fmtTime(s0.tn)})` : ''}: ${redoWarn()} Đồng ý?`)) return renderTop();
         redoFromStart(id);
       } else markStage(tb.tb, v, 'tay');
       S.confirmTn = null;
       S.confirmDon = null;
-      setStatus(`TB ${tb.tb}: đã đánh dấu tay “${STAGE_TEXT[showStage(tb)]}”.`);
+      setStatus(`TB ${tb.tb}: đã đánh dấu tay “${STAGE_TEXT[viewStage(tb)]}”.`);
     }
   });
 
@@ -10822,7 +11021,9 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
         if (!took) throw new Error('chờ bấm “Tải lên” quá 20 phút – đã dừng');
       }
       c.wait('trang đang tải lên…');
-      const up = await waitUntil(() => rowNow().uploaded() || !!kySoDlg(), 120000, alive);
+      // (1.22.16) hết 2 phút mà trang còn “Đang xử lý…” / đang tải → chờ tiếp (tới ~6 phút)
+      let up = await waitUntil(() => rowNow().uploaded() || !!kySoDlg(), 120000, alive);
+      for (const tU = Date.now(); !up && pageWorking() && Date.now() - tU < 240000; ) up = await waitUntil(() => rowNow().uploaded() || !!kySoDlg(), 10000, alive);
       kyErr();
       if (!up)
         throw new Error('2 phút chưa thấy tải xong – xem lại dòng này trên trang (Xem tập tin), rồi tắt rồi bật lại 🤖');
@@ -11729,7 +11930,7 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
     const exactly = (a) => ks.length === a.length && a.every((k) => ks.includes(k));
     if (exactly(['tn'])) return 'tn';
     if (exactly(['nhap', 'gt'])) return 'cv';
-    if (exactly(['iso', 'tra'])) return 'tra';
+    if (exactly(['iso', 'tra']) || (isBL() && exactly(['tra']))) return 'tra';
     if (exactly(['kd'])) return 'kd'; // đúng 1 tác vụ “Ký duyệt hồ sơ” – vai trò Lãnh đạo: tích, chuyển bước 4
     if (exactly(['gt', 'pl', 'lk', 'iso', 'nhap'])) return 'kq';
     return 'la';
@@ -12519,10 +12720,11 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
   // của dòng đó có ĐÚNG số biên nhận vừa gõ, đọc lại sau 0,8 giây vẫn vậy (danh sách đã ổn định) – mới trả dòng đó (bạn yêu cầu: chậm lại, ra đúng hồ sơ
   // giống số biên nhận rồi mới bấm)
   async function searchList(x, alive) {
+    // x.go (1.22.16 – Bắc Lũng): đúng chữ cần gõ vào ô tìm
     const sb = sbnSearch();
     if (!sb) return { err: 'không thấy ô tìm “Số biên nhận” của Danh sách hồ sơ thụ lý' };
     const want0 = String(x.soBienNhan || '').replace(/\s+/g, ' ').trim();
-    const want = isBL() && blSoKey(want0) ? blSoDisp(blSoKey(want0)) : want0; // (1.22.8) Bắc Lũng: khóa “KH2959.…” → gõ “KH 2959.…” như trang ghi
+    const want = isBL() && blSoKey(want0) ? x.go || blSoDisp(blSoKey(want0)) : want0; // (1.22.8) Bắc Lũng: khóa “KH2959.…” → gõ “KH 2959.…” như trang ghi
     if (!want) return { err: `TB ${x.tb} chưa có số biên nhận trong dữ liệu` };
     typeInto(sb.input, want);
     S.sweepTyped = sb.input.value; // chữ tiện ích gõ (ô tìm có chữ khác = bạn gõ → 🤖 chờ lâu hơn, không gõ đè ngay)
@@ -13755,6 +13957,7 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
   // hồ sơ nên làm: đang ở bước lãnh đạo, không trùng số, chưa xong / chưa bỏ qua, lỗi thì chờ tới giờ thử lại
   // (01/12) Xã Bắc Lũng: số biên nhận VBDLIS cấp cho MỌI hồ sơ của xã (không có mã đợt như KH 2959.07777…) → lãnh đạo chỉ ký duyệt hồ sơ
   // quy trình XA_KH2959 (dòng danh sách ghi “⇄ XA_KH2959. …”); không đọc được quy trình trên dòng → không ký
+  // (1.22.40 – bạn 04/12: “có chuỗi kia rồi thì thôi, không sửa luật thành XA_KH2959 nữa”) giữ luật này; luật đọc mã quy trình của 1.22.39 đã bỏ
   const ldBlOk = (tr) => !isBL() || /kh\s*_?\s*2959/.test(norm((tr && tr.textContent) || ''));
   function ldCand(r) {
     if (!r.step || !LD_STEP.test(r.step) || r.dup || !ldBlOk(r.tr)) return false;
@@ -14173,12 +14376,16 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
   } catch (e) {}
 
   // ---------- bảng tiến độ tất cả TB ----------
+  // (1.22.27) TB đã Kết ISO “Không giải quyết” ở bước 4 (Bắc Lũng): hiện lỗi ở Tiến độ, file xuất, TB lỗi
+  const kgText = (s) => (s.bl4KG && (s.bl4iso || s.trk || s.xong) ? `ĐÃ KẾT ISO “KHÔNG GIẢI QUYẾT” – ${s.bl4KG.loi || ''}` : '');
   function progressInfo(x) {
     const s = S.stage[String(x.tb)] || {};
     const d = dupMap().get(String(x.tb));
     const warn = [
+      kgText(s),
       s.hoan && `tạm hoãn: ${s.hoan.lyDo || 'không ghi lý do'}${s.hoan.loi ? ` · lỗi: ${s.hoan.loi}` : ''}`,
       s.boQua && s.boQua.length && `bỏ qua thửa ${s.boQua.map((k) => k.split('|').reverse().join('/')).join(', ')}`,
+      s.bl2bo && Object.keys(s.bl2bo).length && `bỏ qua thửa ${Object.keys(s.bl2bo).map((k) => k.split('_').reverse().join(' tờ ')).join(', ')} (trang báo đã tồn tại)${Object.keys(s.bl2bo).length >= (x.thua || []).length ? ` – mọi thửa đều đã tồn tại${s.ld ? ', đã chuyển lãnh đạo không có thửa' : ''}` : ''}`,
       d && `trùng thửa với ${dupText(d)}`,
       s.lech ? `lệch ${s.lech} ô` : '',
       s.tnClick && !s.tn && `đã bấm Lưu hồ sơ lúc ${fmtTime(s.tnClick)}, chưa thấy “Lưu hồ sơ thành công” – kiểm tra trên VBDLIS (hồ sơ có thể đã có)`,
@@ -14206,7 +14413,7 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
       s.xong && s.chkN >= 3 && s.chk >= s.xong && 'kiểm lại 3 lần chưa chắc (danh sách chưa rõ) – tiện ích thôi kiểm TB này',
       x.ghiChu ? `ghi chú: ${x.ghiChu}` : '',
     ].filter(Boolean);
-    return { st: showStage(x), s, warn };
+    return { st: viewStage(x), s, warn };
   }
   // số TB tiếp nhận / nhập đơn / xong theo ngày (7 ngày gần nhất có làm)
   const dayKey = (ts) => {
@@ -14459,6 +14666,10 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
   function stageFromText(v) {
     const raw = String(v ?? '').replace(/^\uFEFF/, '').trim();
     if (!raw) return '';
+    if (isBL()) {
+      const mb = /^\W*b[^\s]{1,3}c\s*([1-5])\b/i.exec(raw) || /^([①②③④⑤])/.exec(raw); // (1.22.21) “Bước 4 – …”
+      if (mb) return `b${/\d/.test(mb[1]) ? mb[1] : '①②③④⑤'.indexOf(mb[1]) + 1}`;
+    }
     if (/◐/.test(raw)) return 'tn';
     if (/⏸/.test(raw)) return 'hoan';
     if (/[✓✔]/.test(raw)) return 'xong';
@@ -14502,6 +14713,7 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
     const s = S.stage[String(x.tb)] || {};
     const h = S.autoHold.get(String(x.tb));
     const errs = [
+      kgText(s),
       s.hoan && `tạm hoãn: ${s.hoan.lyDo || 'không ghi lý do'}${s.hoan.loi ? ` · lỗi: ${s.hoan.loi}` : ''}`,
       h && h.kind === 'err' && '🤖 dừng ở TB này (lần chạy trước lỗi) – chờ bạn bật 🤖',
       s.tnClick && !s.tn && 'đã bấm Lưu hồ sơ, chưa thấy “Lưu hồ sơ thành công” – kiểm tra trên VBDLIS',
@@ -14519,7 +14731,7 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
   }
   function errTsv(rows) {
     const head = ['TB', 'Số biên nhận', 'Người nộp', 'Trạng thái', 'Lỗi / tình trạng', 'Tạm hoãn lúc'];
-    const body = rows.map((r) => [r.x.tb, isBL() && blSoOf(r.x) ? csvCell(blSoDisp(blSoOf(r.x))) : r.x.soBienNhan || '', whoOf(r.x), STAGE_TEXT[showStage(r.x)], r.errs.join('; '), r.s.hoan ? fmtIso(r.s.hoan.at) : '']);
+    const body = rows.map((r) => [r.x.tb, isBL() && blSoOf(r.x) ? csvCell(blSoDisp(blSoOf(r.x))) : r.x.soBienNhan || '', whoOf(r.x), STAGE_TEXT[viewStage(r.x)], r.errs.join('; '), r.s.hoan ? fmtIso(r.s.hoan.at) : '']);
     return [head, ...body].map((rr) => rr.map((c) => String(c ?? '').replace(/[\t\r\n]+/g, ' ')).join('\t')).join('\r\n');
   }
   function downloadErrTsv(rows) {
@@ -14578,7 +14790,7 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
     const d = document.createElement('div');
     d.className = 'dlg';
     d.tabIndex = -1;
-    let filter = ['chua', 'tn', 'xong', 'hoan', 'warn'].includes(f0) ? f0 : 'all'; // (27/11) bấm ô đếm ở thẻ TB → lọc sẵn
+    let filter = [...VIEWS(), 'warn'].includes(f0) ? f0 : 'all'; // (27/11) bấm ô đếm ở thẻ TB → lọc sẵn
     // đổi trạng thái HÀNG LOẠT (bạn yêu cầu 23/11: “tôi muốn chọn hàng loạt tb để đổi hàng loạt trạng thái”)
     const sel = new Set(); // TB đã tích (giữ khi đổi bộ lọc)
     let lastIdx = -1; // dòng tích gần nhất (Shift + bấm = chọn liền một đoạn)
@@ -14589,7 +14801,7 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
       const scrollTop0 = pgl0 ? pgl0.scrollTop : 0; // vẽ lại (tích / bỏ tích) không nhảy bảng về đầu
       const cur = curTB();
       const info = S.data.map((x) => ({ x, p: progressInfo(x) }));
-      const cnt = { all: info.length, chua: 0, tn: 0, xong: 0, hoan: 0, warn: 0 };
+      const cnt = { all: info.length, warn: 0, ...Object.fromEntries(VIEWS().map((v) => [v, 0])) };
       info.forEach(({ p }) => {
         cnt[p.st]++;
         if (p.warn.length) cnt.warn++;
@@ -14626,16 +14838,16 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
               <div class="hint">TB đổi sang “Chưa xong” bị XÓA HẾT lịch sử (kể cả đã tiếp nhận) – 🤖 quay về Tiếp nhận hồ sơ và điền lại từ đầu; hồ sơ cũ trên VBDLIS (nếu còn) bạn tự xử lý. TB đang là “Chưa xong” mà Excel cũng ghi “Chưa xong” thì không đổi. Ô Trạng thái để trống thì không đổi. Tạm hoãn lấy lý do ở cột “Cần xem” nếu có.</div></div>`
             : ''
         }
-        <div class="row pgf">${fb('all', 'Tất cả')}${fb('chua', '○ Chưa xong')}${fb('tn', '◐ Đã nhập chưa xong')}${fb('xong', '✓ Xong')}${cnt.hoan ? fb('hoan', '⏸ Tạm hoãn') : ''}${fb('warn', '⚠ Cần xem')}</div>
+        <div class="row pgf">${fb('all', 'Tất cả')}${isBL() ? [1, 2, 3, 4, 5].map((n) => fb(`b${n}`, `${STAGE_ICON[`b${n}`]} Bước ${n}`)).join('') : fb('chua', '○ Chưa xong') + fb('tn', '◐ Đã nhập chưa xong')}${fb('xong', '✓ Xong')}${cnt.hoan ? fb('hoan', '⏸ Tạm hoãn') : ''}${fb('warn', '⚠ Cần xem')}</div>
         <div class="row pgbulk"><span>Đã chọn <b>${sel.size}</b> TB${hiddenSel ? ` <span class="muted">(${hiddenSel} TB đang ẩn theo bộ lọc)</span>` : ''}</span><span class="sp"></span><input id="pgRange" placeholder="vd. 1640-1660, 1665" title="Chọn thêm theo số TB: một số, hoặc khoảng 1640-1660; cách nhau dấu phẩy / dấu cách" style="width:140px" spellcheck="false"><button class="btn" id="pgRangeBtn" title="Chọn thêm các TB có số này">Chọn</button></div>
-        <div class="row pgbulk"><select id="pgBulkSt" style="width:auto">${stOpt('', 'Đổi trạng thái các TB đã chọn sang…')}${stOpt('chua', '○ Chưa xong')}${stOpt('tn', '◐ Đã nhập nhưng chưa xong')}${stOpt('xong', '✓ Xong')}${stOpt('hoan', '⏸ Tạm hoãn')}</select><button class="btn pri" id="pgBulkGo"${sel.size ? '' : ' disabled'} title="Đổi trạng thái mọi TB đã chọn (hỏi lại trước khi đổi)">Đổi</button><button class="btn" id="pgSelNone"${sel.size ? '' : ' disabled'}>Bỏ chọn</button></div>
+        <div class="row pgbulk"><select id="pgBulkSt" style="width:auto">${stOpt('', 'Đổi trạng thái các TB đã chọn sang…')}${VIEWS().map((v) => stOpt(v, `${STAGE_ICON[v]} ${STAGE_TEXT[v]}`)).join('')}</select><button class="btn pri" id="pgBulkGo"${sel.size ? '' : ' disabled'} title="Đổi trạng thái mọi TB đã chọn (hỏi lại trước khi đổi)">Đổi</button><button class="btn" id="pgSelNone"${sel.size ? '' : ' disabled'}>Bỏ chọn</button></div>
         <div class="pgl"><table class="sh"><tr><th class="pgc"><input type="checkbox" id="pgSelAll" style="width:auto"${allOn ? ' checked' : ''} title="Chọn / bỏ chọn mọi TB đang hiện (theo bộ lọc)"></th><th></th><th>TB</th><th>Người nộp</th><th>Thửa</th><th>Tiếp nhận</th><th>Nhập đơn</th><th>Xong</th><th>Cần xem</th></tr>${
           shown
             .map(
               ({ x, p }) =>
                 `<tr data-tb="${esc(x.tb)}" class="${x === cur ? 'cur' : ''} ${p.s.lech ? 'bad' : p.st === 'hoan' ? 'gap' : ''}"><td class="pgc"><input type="checkbox" data-pgsel="${esc(x.tb)}" style="width:auto"${
                   sel.has(String(x.tb)) ? ' checked' : ''
-                }></td><td>${STAGE_ICON[p.st]}</td><td>${esc(x.tb)}${isBL() && blSoOf(x) ? `<span class="sbn" title="Số biên nhận của hồ sơ trên VBDLIS">${esc(blSoDisp(blSoOf(x)))}</span>` : ''}</td><td>${esc(whoOf(x))}</td><td>${(x.thua || []).length}</td><td>${esc(fmtTime(p.s.tn))}</td><td>${esc(fmtTime(p.s.don))}</td><td>${esc(fmtTime(p.s.xong))}</td><td>${esc(p.warn.join('; '))}${
+                }></td><td title="${esc(STAGE_TEXT[p.st])}">${viewIcon(x)}</td><td>${esc(x.tb)}${isBL() && blSoOf(x) ? `<span class="sbn" title="Số biên nhận của hồ sơ trên VBDLIS">${esc(blSoDisp(blSoOf(x)))}</span>` : ''}</td><td>${esc(whoOf(x))}</td><td>${(x.thua || []).length}</td><td>${esc(fmtTime(p.s.tn))}</td><td>${esc(fmtTime(p.s.don))}</td><td>${esc(fmtTime(p.s.xong))}</td><td>${esc(p.warn.join('; '))}${
                   p.s.sot && p.s.xong ? ` <button class="btn" data-unsot="${esc(x.tb)}" title="Bạn đã xem trên VBDLIS – bỏ cảnh báo của lượt kiểm TB ✓">Bỏ cảnh báo</button>` : ''
                 }</td></tr>`
             )
@@ -14643,7 +14855,7 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
         }</table></div>
         <div class="row"><button class="btn" id="pgCopy" title="Sao chép cả bảng – dán vào Excel là đúng cột">⧉ Sao chép bảng</button><button class="btn" id="pgCsv" title="Tải file mở bằng Excel">⬇ Tải file Excel</button><button class="btn" id="pgErr" title="Chỉ các TB lỗi (tạm hoãn, 🤖 dừng, đã bấm mà chưa xác nhận, lệch ô…) và tình trạng lỗi – 🤖 cũng tự xuất khi hết một lượt chạy + soát">⬇ TB lỗi (Excel)</button></div>
         <div class="row"><button class="btn" id="pgBak" title="Lưu tiến độ ra file: số TB, giờ, trạng thái, thửa đã nhập / bỏ qua và lý do tạm hoãn bạn gõ (không có tên, số giấy tờ trong dữ liệu); kèm các mẫu tab Trường (tích, thứ tự nút, giá trị mẫu bạn đặt – đã lọc tên người trong dữ liệu TB, tên tài khoản, dãy số dài)">⬇ Sao lưu tiến độ</button><button class="btn" id="pgRes" title="Nạp file sao lưu tiến độ (.json – gộp với tiến độ hiện có), hoặc file Excel tiện ích xuất ra (⬇ Tải file Excel, sửa cột Trạng thái – .csv / .xlsx): xem trước rồi đổi theo Excel">⬆ Nạp tiến độ…</button><input type="file" id="pgFile" accept=".json,.csv,.txt,.tsv,.xlsx,application/json,text/csv,text/plain,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style="display:none"><span class="muted" style="font-size:11px">${bakAt ? `Sao lưu gần nhất: ${esc(fmtTime(bakAt))}` : 'Chưa sao lưu lần nào'}</span></div>
-        <div class="hint">Bấm một dòng để chọn TB đó. <b>Đổi hàng loạt</b>: tích ô đầu dòng (Shift + bấm = chọn liền một đoạn; ô trên cùng = mọi TB đang hiện theo bộ lọc; hoặc gõ số TB / khoảng rồi bấm “Chọn”), chọn trạng thái rồi bấm <b>Đổi</b>. Tiện ích tự ghi giờ từng bước (tiếp nhận, nhập đơn, lưu kho…); trạng thái: ○ Chưa xong tới khi Thực thi chuyển lãnh đạo → ◐ Đã nhập nhưng chưa xong → ✓ Xong khi Trả hồ sơ xong (chưa trả xong vẫn là ◐); sai thì đổi ô Trạng thái của TB đó. Gỡ / cài lại tiện ích hay đổi máy thì tiến độ mất – nên <b>Sao lưu tiến độ</b> cuối mỗi ngày. <b>Nạp tiến độ</b> nhận file sao lưu (.json) hoặc file Excel tiện ích xuất ra (sửa cột Trạng thái, lưu .csv / .xlsx) – xem trước rồi mới đổi.</div>
+        <div class="hint">Bấm một dòng để chọn TB đó. <b>Đổi hàng loạt</b>: tích ô đầu dòng (Shift + bấm = chọn liền một đoạn; ô trên cùng = mọi TB đang hiện theo bộ lọc; hoặc gõ số TB / khoảng rồi bấm “Chọn”), chọn trạng thái rồi bấm <b>Đổi</b>. Tiện ích tự ghi giờ từng bước (tiếp nhận, nhập đơn, lưu kho…); trạng thái: ${isBL() ? '① Tiếp nhận → ② Nhập đơn → ③ Chờ lãnh đạo → ④ Hoàn tất hồ sơ → ⑤ Trả kết quả → ✓ Xong khi Trả hồ sơ xong – 🤖 làm đúng bước đang ghi, trang VBDLIS ghi khác thì tự đổi theo trang' : '○ Chưa xong tới khi Thực thi chuyển lãnh đạo → ◐ Đã nhập nhưng chưa xong → ✓ Xong khi Trả hồ sơ xong (chưa trả xong vẫn là ◐)'}; sai thì đổi ô Trạng thái của TB đó. Gỡ / cài lại tiện ích hay đổi máy thì tiến độ mất – nên <b>Sao lưu tiến độ</b> cuối mỗi ngày. <b>Nạp tiến độ</b> nhận file sao lưu (.json) hoặc file Excel tiện ích xuất ra (sửa cột Trạng thái, lưu .csv / .xlsx) – xem trước rồi mới đổi.</div>
         <div id="pgMsg" class="hint"></div>`;
       const pgl1 = d.querySelector('.pgl');
       if (pgl1 && scrollTop0) pgl1.scrollTop = scrollTop0;
@@ -14711,6 +14923,8 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
     };
     const applyStageTo = (id, v, o = {}) => {
       const s0 = S.stage[id] || {};
+      if (/^b[2-5]$/.test(v)) return blDatTay(S.data.find((y) => String(y.tb) === String(id)), +v[1]);
+      if (v === 'b1') v = 'chua';
       if (v === 'hoan') markStage(id, 'hoan', 'tay', { lyDo: o.lyDo || '' });
       else if (v === 'tn') {
         // ◐ = đã chuyển lãnh đạo (ghi mốc; bỏ dấu Xong / đã Trả hồ sơ nếu có)
@@ -14771,7 +14985,10 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
         const id = String(x.tb);
         const w = want.get(id);
         if (!w) continue;
-        const now = showStage(x);
+        const now = viewStage(x);
+        // (1.22.21) Bắc Lũng nạp file tiến độ cũ (◐ / ○): đang ở đúng khoảng bước đó thì giữ
+        if (isBL() && w.v === 'tn') w.v = /^b[345]$/.test(now) ? now : 'b3';
+        if (isBL() && w.v === 'chua') w.v = /^b[12]$/.test(now) ? now : 'b1';
         if (now === w.v) same.push({ id, from: now, to: w.v, lyDo: w.lyDo });
         else if (fileAt && stageLatest(S.stage[id]) > fileAt) newer.push(id);
         else change.push({ id, from: now, to: w.v, lyDo: w.lyDo });
@@ -14783,14 +15000,16 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
       if (S.running) return msg('Đang 🤖 – tắt 🤖 trước khi đổi trạng thái.', true);
       if (deadGuard()) return;
       const list = imp.change;
-      for (const c of list) applyStageTo(c.id, c.to, { lyDo: c.lyDo });
+      const b1 = list.filter((c) => c.to === 'b1').map((c) => S.data.find((y) => String(y.tb) === String(c.id))).filter(blCoSo);
+      if (b1.length && !confirm(blB1Hoi(b1))) return;
+      const loi = list.map((c) => applyStageTo(c.id, c.to, { lyDo: c.lyDo })).filter((y) => typeof y === 'string' && y);
       S.confirmTn = null;
       S.confirmDon = null;
       renderTop();
       imp = null;
       draw();
-      msg(`Đã đổi ${list.length} TB theo file Excel (đánh dấu tay).`);
-      setStatus(`Đã đổi ${list.length} TB theo file Excel.`);
+      msg(`Đã đổi ${list.length - loi.length} TB theo file Excel (đánh dấu tay).${loi.length ? ` Không đổi ${loi.length} TB: ${loi.slice(0, 5).join(' ')}` : ''}`, !!loi.length);
+      setStatus(`Đã đổi ${list.length - loi.length} TB theo file Excel.`);
     };
     const bulkApply = async (v) => {
       if (S.running) return msg('Đang 🤖 – tắt 🤖 trước khi đổi trạng thái.', true);
@@ -14798,7 +15017,9 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
       const ids = S.data.map((x) => String(x.tb)).filter((id) => sel.has(id));
       if (!ids.length) return msg('Chưa chọn TB nào – tích ô đầu dòng (Shift + bấm để chọn liền một đoạn).', true);
       const list = ids.length > 30 ? `${ids.slice(0, 30).join(', ')} … (+${ids.length - 30} TB)` : ids.join(', ');
-      const nHis = v === 'chua' ? ids.filter(hasHistory).length : 0;
+      const nHis = v === 'chua' || v === 'b1' ? ids.filter(hasHistory).length : 0;
+      const b1 = v === 'b1' ? S.data.filter((x) => ids.includes(String(x.tb)) && blCoSo(x)) : [];
+      if (b1.length && !confirm(blB1Hoi(b1))) return;
       if (!confirm(`Đổi ${ids.length} TB sang “${STAGE_TEXT[v]}” (đánh dấu tay)?\nTB: ${list}${nHis ? `\n\n${redoWarn(nHis)}` : ''}`)) return;
       let lyDo = '';
       if (v === 'hoan') {
@@ -14806,15 +15027,15 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
         if (r === null) return;
         lyDo = r.trim();
       }
-      for (const id of ids) applyStageTo(id, v, { lyDo });
+      const loi = ids.map((id) => applyStageTo(id, v, { lyDo })).filter((y) => typeof y === 'string' && y);
       S.confirmTn = null;
       S.confirmDon = null;
       renderTop();
       sel.clear();
       lastIdx = -1;
       draw();
-      msg(`Đã đổi ${ids.length} TB sang “${STAGE_TEXT[v]}” (đánh dấu tay).`);
-      setStatus(`Đã đổi ${ids.length} TB sang “${STAGE_TEXT[v]}”.`);
+      msg(`Đã đổi ${ids.length - loi.length} TB sang “${STAGE_TEXT[v]}” (đánh dấu tay).${loi.length ? ` Không đổi ${loi.length} TB: ${loi.slice(0, 5).join(' ')}` : ''}`, !!loi.length);
+      setStatus(`Đã đổi ${ids.length - loi.length} TB sang “${STAGE_TEXT[v]}”.`);
     };
     d.addEventListener('change', async (e) => {
       if (e.target.id === 'pgBulkSt') {
@@ -16240,7 +16461,10 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
   // số biên nhận ở Bắc Lũng: (1) VBDLIS tự cấp – 15 chữ số liền = 74981 + năm + 6 số thứ tự (nhận cả khi trang tách nhóm bằng dấu cách / chấm / gạch);
   // (2) (1.22.8 – bạn 01/12: “tự đặt tên theo mẫu đi”, chọn mẫu “KH 2959.07498.tờ.thửa”) 🤖 gõ ở bước 1 như Việt Yên: KH 2959.07498.<tờ>.<thửa>-<tờ>.<thửa>…
   const BL_SBN_PREFIX = 'KH 2959.' + BL_MA_XA + '.';
-  const BL_SO_SRC = '(?<!\\d)7498\\d[\\s.\\-]?20\\d{2}[\\s.\\-]?\\d{6}(?!\\d)|[Kk][Hh]\\s*2959\\.07498\\.\\d[\\d.\\-]*';
+  // (3) (1.22.16 – hồ sơ tồn đọng cũ, người khác gõ tay) “KH.2959.<tờ>.<thửa>”, “KH2959.<tờ>.<thửa>”, “KH.2959.07498.…”, “KH 2959.07498<tờ>.…” – mã xã khác
+  // (5 chữ số, vd. 07777) không nhận; mỗi cách viết là một số riêng (“KH.2959” ≠ “KH2959”), chỉ bỏ qua dấu cách
+  const BL_SO_SRC =
+    '(?<!\\d)7498\\d[\\s.\\-]?20\\d{2}[\\s.\\-]?\\d{6}(?!\\d)|[Kk][Hh][\\s.]*2959\\.(?:07498\\.?\\d|\\d{1,3}\\.\\d)[\\d.\\-]*';
   // khóa so số: 15 chữ số → chỉ chữ số; KH … → bỏ dấu cách, chữ hoa, bỏ dấu chấm / gạch cuối (KH2959.07498.57.40-76.149)
   const blSoKey = (s) => {
     const m = new RegExp(BL_SO_SRC).exec(khNorm(String(s ?? '')));
@@ -16249,6 +16473,15 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
   };
   // số để hiện / gõ vào ô của trang: khóa KH2959.… → “KH 2959.…” (như trang ghi); 15 chữ số giữ nguyên
   const blSoDisp = (k) => (/^KH\s*2959/i.test(String(k || '')) ? String(k).replace(/^KH\s*/i, 'KH ') : String(k || ''));
+  // (1.22.16) các cách gõ vào ô tìm của trang (trang tìm đúng từng chữ, kể cả dấu cách): số của TB đọc từ VBDLIS (Tiến độ “Bước 2” / “Bước 4”) → đúng chữ
+  // trong dữ liệu trước; số “KH2959…” → thử cả “KH 2959…” lẫn “KH2959…”
+  const blSoGo = (x) => {
+    const k = blSoOf(x);
+    if (!/^KH/i.test(k)) return k ? [k] : [];
+    const raw = String((x && x.soBienNhan) || '').replace(/\s+/g, ' ').trim().replace(/[.\-]+$/, '');
+    const r = blSoKey(raw) === k ? [raw] : [];
+    return uniq([...(x.buoc2 || x.buoc4 ? r : []), blSoDisp(k), k, ...r]);
+  };
   // (1.22.8) số biên nhận 🤖 gõ ở bước 1 cho TB: KH 2959.07498. + các <tờ>.<thửa> nối bằng “-”, đúng thứ tự thửa của TB (như Việt Yên)
   const blSbnPlan = (x) => {
     const ts = ((x && x.thua) || []).filter((t) => t && String(t.soTo || '').trim() && String(t.soThua || '').trim());
@@ -16256,7 +16489,49 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
   };
   const blSt = (x) => (x && S.stage[String(x.tb)]) || {};
   // số biên nhận của TB: cột Số biên nhận (CSV) hoặc số tiện ích đọc lại sau Lưu hồ sơ (tbStage.sbn – còn khi nạp lại CSV)
-  const blSoOf = (x) => (x ? blSoKey(x.soBienNhan) || blSoKey(blSt(x).sbn) : '');
+  const blSoOf = (x) => (x ? (blSoPlanned(x) ? '' : blSoKey(x.soBienNhan) || blSoKey(blSt(x).sbn)) : '');
+  // ----- (1.22.14 – bạn 02/12: “Làm y Việt Yên” → “chỉ phần đính file”, chỉ đợt có file KH 2959.07498.….DDK / .TBXN.pdf; đợt CHUACOGIAY… giữ cách cũ) -----
+  // TB đính file kiểu Việt Yên: bước 1 KHÔNG thêm dòng giấy tờ, KHÔNG tải file; bước 4 Giấy tờ đính kèm chỉ tích “Đã xử lý”, Lưu kho hồ sơ quét: Thêm tập
+  // tin 2 dòng rồi tải DDK + TBXN. Còn lại (hộ gia đình, số thứ tự, mở lại đơn, Kết ISO, chuyển bước 5 = ✓) như cũ.
+  const blKeys = (x) => ((x && x.thua) || []).filter((t) => t && t.soTo && t.soThua).map(thuaKey);
+  let blQCache = null;
+  const blQIdx = () => {
+    const q = S.scanQ;
+    if (blQCache && blQCache.q === q && blQCache.n === q.length) return blQCache;
+    const kh = new Map(); // tờ|thửa → các file KH có thửa đó
+    const old = new Set(); // tờ|thửa của file CHUACOGIAY…
+    for (const it of q) {
+      if (!it.bl) continue;
+      if (it.kh) it.pairs.forEach((k) => kh.set(k, [...(kh.get(k) || []), it]));
+      else old.add(it.pairs[0]);
+    }
+    return (blQCache = { q, n: q.length, kh, old });
+  };
+  // file KH của TB trong hàng chờ: mọi thửa trong tên đều là thửa của TB
+  const blKhOf = (x) => {
+    const { kh } = blQIdx();
+    if (!kh.size) return [];
+    const keys = blKeys(x);
+    return uniq(keys.flatMap((k) => kh.get(k) || [])).filter((it) => it.pairs.every((k) => keys.includes(k)));
+  };
+  // số trong dữ liệu đúng là số theo mẫu 🤖 sẽ gõ, TB chưa có dấu tiếp nhận nào
+  const blSoPlan1 = (x) => {
+    const s = blSt(x);
+    if (!x || x.buoc2 || x.buoc4 || s.sbn || s.tn || s.cv || s.ld || s.trk || s.xong || s.tra) return false; // (1.22.16) Tiến độ “Bước 2” / “Bước 4” = số của hồ sơ đã có
+    const k = blSoKey(x.soBienNhan);
+    return !!k && k === blSoKey(blSbnPlan(x));
+  };
+  // có file KH của TB → đúng; chỉ có file CHUACOGIAY → cách cũ; hết file → theo dấu blKh (ghi lúc 🤖 làm TB); TB chưa có file nào, chưa tiếp nhận, số trong
+  // dữ liệu đúng mẫu KH (skill điền sẵn) và hàng chờ là đợt KH → cũng kiểu này (bước 4 chờ file)
+  const blVy = (x) => {
+    if (!x) return false;
+    if (blKhOf(x).length) return true;
+    const { kh, old } = blQIdx();
+    if (blKeys(x).some((k) => old.has(k))) return false;
+    return !!blSt(x).blKh || (kh.size > 0 && blSoPlan1(x));
+  };
+  // số KH skill điền sẵn ở TB kiểu này = số SẼ gõ ở bước 1, chưa phải hồ sơ đã có (trang tự từ chối số đã dùng – 🤖 khi đó tìm hồ sơ đó, không nhận lần 2)
+  const blSoPlanned = (x) => blSoPlan1(x) && blVy(x);
   const blTbsOfSo = (k) => (k ? S.data.filter((x) => blSoOf(x) === k) : []);
   const blTbOfSo = (so) => {
     const l = blTbsOfSo(blSoKey(so));
@@ -16269,7 +16544,7 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
   // được tự đóng (không lưu) khi rời TB vừa ⏸ / chờ file (cvGoBack)
   const BL_LEAVE_WIN = [...CV_LEAVE_WIN, ...BL_WIN];
   // cửa sổ con của TB đang làm (bước 2 / 4) → bộ máy Bắc Lũng làm tiếp (không chạy mẫu tab Trường thay)
-  const BL_TASK_WIN = [CHU_MODAL, THUA_MODAL, ...BL_WIN, /^ket iso\b/, /^cap nhat du lieu phap ly\b/, /^luu kho ho so quet\b/, /^(thong tin )?ho so quet\b/];
+  const BL_TASK_WIN = [CHU_MODAL, THUA_MODAL, ...BL_WIN, /^ket iso\b/, /^cap nhat du lieu phap ly\b/, /^luu kho ho so quet\b/, /^(thong tin )?ho so quet\b/, /^tra ho so\b/];
   // cửa sổ chỉ có nút (bộ điền đếm là “hộp”) mà không phải hộp hỏi của trang
   const BL_BOX_WIN = [...BOX_WIN, ...BL_WIN];
   const BL_KIND_TEXT = {
@@ -16279,6 +16554,7 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
     blqt2: 'Quy trình – Nhập đăng ký (bước 2)',
     bldon: 'cửa sổ Nhập đơn đăng ký',
     blkq: 'Quy trình 5 tác vụ (bước 4)',
+    bltra: 'Trả hồ sơ (bước 5)',
     blcho: 'chọn người xử lý tiếp theo',
     blgo: 'mở hồ sơ từ Danh sách hồ sơ thụ lý',
     blres: 'làm tiếp cửa sổ đang mở',
@@ -16320,7 +16596,7 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
   };
   // TB 🤖 không tự làm lúc này: ⏸ tạm hoãn, đang chờ file (thả file mới thì làm lại)
   const blSkip = (x) => !x || !!blSt(x).hoan || !!blSt(x).blWait;
-  // TB đã ✓ Xong (đã chuyển bước 5) – cửa sổ / Quy trình đang mở không phải việc của TB này nữa
+  // TB đã ✓ Xong (1.22.18: đã Trả hồ sơ; bản trước: đã chuyển bước 5) – cửa sổ / Quy trình đang mở không phải việc của TB này nữa
   const blDone = (x) => !!x && (!!blSt(x).xong || !!blSt(x).tra);
   const blChainX = () => {
     const id = chainTbId();
@@ -16484,6 +16760,91 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
       }
     return '';
   }
+  // ---- (1.22.18 – trang thật 03/12: TB 7179 “danh sách không có mục Thôn Yên Thịnh – thấy: Thêm tổ dân phố”) danh mục Tổ dân phố của trang ----
+  // Trang cất danh mục này trong trình duyệt; kho bị rỗng (trang tải lại lúc đang ghi) thì KHÔNG thôn nào chọn được. Nhờ trang tải lại (vbdlisDanhMuc),
+  // xem thôn của TB có trong danh mục chưa – TRƯỚC khi bấm “…” lấy số thứ tự. Nhớ theo lần tải trang
+  let blDM = null;
+  let blDMrun = null;
+  let blDMcu = false;
+  function blDanhMuc() {
+    if (blDM) return Promise.resolve(blDM);
+    if (!blDMrun)
+      blDMrun = (async () => {
+        const r = await send({ type: 'vbdlis-danhmuc', xaId: +BL_MA_XA });
+        if (!r || !r.ok) {
+          if (!blDMcu && /khong hop le/.test(norm((r && r.error) || ''))) {
+            blDMcu = true;
+            setEvt(
+              '⚠ Chrome còn chạy <b>phần nền bản cũ</b> của tiện ích (chưa tải lại được danh mục Tổ dân phố): mở <b>chrome://extensions</b>, bấm nút <b>↻ (Tải lại)</b> ở “VBDLIS Điền Nhanh”, rồi F5 trang VBDLIS.',
+              true
+            );
+          }
+          return { none: true };
+        }
+        const f = r.result;
+        if (!f || f.none) return { none: true };
+        if (f.n) blDM = f;
+        if (f.tai)
+          log0(
+            f.n
+              ? `📚 danh mục Tổ dân phố trong trình duyệt bị rỗng – đã nhờ trang tải lại: ${f.n} tổ dân phố, xã Bắc Lũng ${f.thon.length}`
+              : `⚠ danh mục Tổ dân phố trong trình duyệt bị rỗng, tải lại chưa được (${f.why || 'không rõ'})`
+          );
+        if (f.n) blThonNha(f);
+        return f;
+      })().finally(() => {
+        blDMrun = null;
+      });
+    return blDMrun;
+  }
+  const vN = (s) => String(s ?? '').normalize('NFC').replace(/\s+/g, ' ').trim().toLowerCase();
+  const thonTran = (s) => vN(s).replace(/^(thôn|tdp|tổ dân phố|khu phố|khu|xóm|bản|làng)\s+/, '');
+  // tên thôn của TB đúng chữ danh mục: trùng cả chữ; không thì trùng phần tên riêng (chỉ khi đúng một tên). '' = không có
+  function blThonDM(x, f) {
+    const t = blThon(x);
+    if (!t || !f || !f.thon) return '';
+    const d = f.thon.find((y) => vN(y) === vN(t));
+    if (d) return d;
+    const gan = uniq(f.thon.filter((y) => thonTran(y) === thonTran(t)));
+    return gan.length === 1 ? gan[0] : '';
+  }
+  const blThonTen = (x) => (blDM && blThonDM(x, blDM)) || blThon(x);
+  async function blCanThon(C, x) {
+    const f = await blDanhMuc();
+    if (!f || f.none || (f.n && !f.thon.length)) return; // không hỏi được trang / danh mục không ghi theo xã này → làm như cũ
+    const c = C.step('Danh mục Tổ dân phố của trang');
+    if (!f.n) throw new Error(`danh mục Tổ dân phố trong trình duyệt đang rỗng, nhờ trang tải lại mà chưa có (${f.why || 'không rõ'}) – F5 trang VBDLIS, 🤖 làm lại`);
+    const t = blThonDM(x, f);
+    if (!t) throw new Error(`danh mục Tổ dân phố xã Bắc Lũng trên VBDLIS không có thôn của TB ${x.tb} (${blThon(x)}) – có ${f.thon.length} tên: ${f.thon.slice(0, 12).join(', ')}`);
+    c.ok(`${t}${f.tai ? ' (danh mục bị rỗng – trang vừa tải lại)' : ''}`);
+  }
+  // (1.22.24) đang điền mà ô Tổ dân phố không có thôn → xem lại danh mục của trang, rỗng thì nhờ trang tải lại
+  async function blTaiThon() {
+    blDM = null;
+    await blDanhMuc();
+  }
+  // ⏸ vì Tổ dân phố mà giờ danh mục có thôn của TB → bỏ ⏸, 🤖 làm tiếp (tới 2 lần mỗi TB)
+  function blThonNha(f) {
+    if (!isBL() || !S.initDone) return;
+    const out = [];
+    for (const x of S.data) {
+      const id = String(x.tb);
+      const s = blSt(x);
+      if (!s.hoan || s.don || s.ld || (+s.blThonN || 0) >= 2) continue;
+      if (!/khong chon duoc to dan pho|danh muc to dan pho/.test(norm(s.hoan.loi || '')) || !blThonDM(x, f)) continue;
+      const n = (+s.blThonN || 0) + 1;
+      blUnhold(id);
+      S.stage[id] = { ...(S.stage[id] || {}), blThonN: n };
+      saveStage(id);
+      out.push(id);
+    }
+    if (!out.length) return;
+    log0(`🔓 danh mục Tổ dân phố đã có – bỏ ⏸ TB ${out.join(', ')}`);
+    setEvt(`🔓 Danh mục <b>Tổ dân phố</b> của trang đã có lại – bỏ ⏸ TB ${esc(out.join(', '))}, 🤖 làm tiếp.`);
+    try {
+      renderTop();
+    } catch (e) {}
+  }
   // sau “Lưu hồ sơ thành công” (bước 1): đọc ô Số biên nhận tới khi có số (15 chữ số VBDLIS cấp / KH 2959.07498.… 🤖 gõ – 1.22.8) → ghi cho TB
   // (cột Số biên nhận + tbStage.sbn, dạng trang ghi)
   async function blCaptureSo(x, C) {
@@ -16514,13 +16875,143 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
     renderTop();
     return so;
   }
-  // màn hình cho biết hồ sơ đã ở bước n → ghi các mốc còn thiếu tới bước đó (không lùi, không bỏ mốc). Bước 5: ✓ Xong (Bắc Lũng)
+  // màn hình cho biết hồ sơ đã ở bước n → ghi các mốc còn thiếu tới bước đó (không lùi, không bỏ mốc). (1.22.18) Bước 5 chỉ ghi “đã chuyển bước
+  // Trả kết quả” – ✓ Xong khi Trả hồ sơ xong
+  // ----- (1.22.21 – bạn 03/12) trạng thái = bước của hồ sơ trên VBDLIS -----
+  // 1 chưa lưu / đã lưu mà chưa chuyển bước 2 · 2 nhập đơn · 3 đang ở lãnh đạo · 4 lãnh đạo đã trả về, hoàn tất · 5 đã chuyển Trả kết quả, chưa Trả hồ sơ.
+  // ld chỉ cho biết ĐÃ chuyển lãnh đạo; về bước 4 hay chưa: dấu b4 (trang đã hiện bước 4 / bạn đặt), việc bước 4 đã làm, CSV ghi “Bước 4”
+  function blBuoc(x) {
+    const s = blSt(x);
+    if (s.trk || s.tra) return 5;
+    if (s.ld || s.kd || s.kq) {
+      if (s.b3 && s.b3 >= (+s.b4 || 0)) return 3;
+      return s.b4 || s.kq || s.ldBy === 'csv' || (x && x.buoc4 && s.ldBy !== 'auto') || Object.keys(s).some((k) => /^bl4/.test(k)) ? 4 : 3;
+    }
+    if (s.cv) return 2;
+    return blSoOf(x) && !s.tn ? (x.buoc4 ? 4 : 2) : 1; // có số mà chưa có mốc nào (dữ liệu từ máy khác): hồ sơ đã có trên VBDLIS – trang sẽ cho biết đúng bước
+  }
+  // đặt TB đúng bước n (giữ Số biên nhận): ghi mốc còn thiếu, bỏ mốc của bước sau; việc bước 4 đã làm giữ lại khi n ≥ 4
+  function blDat(x, n, by) {
+    const id = String(x.tb);
+    const s0 = S.stage[id] || {};
+    const s = { ...s0 };
+    const now = Date.now();
+    const bo = (re) => Object.keys(s).forEach((k) => re.test(k) && delete s[k]);
+    bo(/^(xong|xongBy|tra|traBy|traMiss|ldUnk|sot|hoan|tnClick|rd|fwd|bl5miss|blLa|blWait|daDung)$/);
+    if (by === 'tay' && (s0.xongBy === 'ds' || s0.traBy === 'ds')) s.dsNo = now; // ✓ do tiện ích suy ra mà bạn đổi lại → không tự tích ✓ lại
+    if (n < 5) bo(/^trk/);
+    if (n < 4) bo(/^(bl4.*|b4|kq|kqBy)$/);
+    if (n === 4 && by === 'tay' && s.bl4P && s.bl4P.k === 'lk' && !s.bl4lk) s.bl4P = { ...s.bl4P, n: 0 }; // (1.22.29) bạn đã xem → được bấm “Cập nhật” Lưu kho lại (giữ recs0: đã có hồ sơ quét mới thì không thêm nữa)
+    if (n === 4 && by === 'tay' && !s.bl4iso) bo(/^bl4(L|KG)$/); // (1.22.27) bạn đổi tay sang Bước 4 → đếm lại, không “Không giải quyết” theo lần trước
+    if (n < 3) bo(/^(ld|ldBy|kd|kdBy|b3)$/);
+    // về bước 2: làm lại từ nhập đơn (mục đã có trong đơn thì 🤖 bỏ qua), đếm lại số lần thử; giữ số thứ tự hồ sơ đã lấy
+    if (n === 2) bo(/^(don|donBy|lech|htClick|bl2(sttN|ca|ho|hoN|th|bo|lt|htR|tr))$/);
+    if (n < 2) bo(/^(cv|cvBy|don|donBy|lech|htClick|bl2.*)$/);
+    // (1.22.23) TB ⏸ vì mọi thửa đều “đã tồn tại” mà bạn đổi tay sang Bước 4 → thử thêm lại từng thửa (Bước 2 đã bỏ dấu ở trên)
+    if (by === 'tay' && n === 4 && s.bl2bo && (x.thua || []).length && (x.thua || []).every((t) => s.bl2bo[`${String(t.soTo).trim()}_${String(t.soThua).trim()}`])) delete s.bl2bo;
+    for (const [k, m] of [['tn', 1], ['cv', 2], ['ld', 3], ['trk', 5]])
+      if (n >= m && !s[k]) {
+        s[k] = now;
+        s[`${k}By`] = by;
+      }
+    if (n === 3) s.b3 = now;
+    else delete s.b3;
+    if (n === 4) s.b4 = now;
+    if (by === 'tay') s.dat = now;
+    else delete s.dat;
+    S.stage[id] = s;
+    saveStage(id);
+  }
+  const blCoSo = (x) => isBL() && !!x && !!blSoOf(x);
+  const blB1Hoi = (l) =>
+    `${l.length === 1 ? `TB ${l[0].tb} đã có hồ sơ trên VBDLIS (số ${blSoDisp(blSoOf(l[0]))})` : `${l.length} TB đã có hồ sơ trên VBDLIS (TB ${l.slice(0, 15).map((x) => x.tb).join(', ')}${l.length > 15 ? '…' : ''})`}.\n\n` +
+    'Bước 1 = tiếp nhận LẠI từ đầu: tiện ích xóa lịch sử và số biên nhận đang ghi, 🤖 lưu một hồ sơ MỚI (dễ trùng hồ sơ cũ). Muốn làm tiếp hồ sơ đang có thì chọn Bước 2, 3, 4 hoặc 5.\n\nVẫn tiếp nhận lại?';
+  // BẠN đổi TB sang bước n (2–5): bỏ ⏸ / tạm giữ, 🤖 tìm hồ sơ làm đúng bước đó. Trả câu báo khi không đổi được
+  function blDatTay(x, n) {
+    if (!x) return 'Không thấy TB trong dữ liệu.';
+    const id = String(x.tb);
+    const cu = !blSoOf(x) ? String(blSt(x).soCu || '') : '';
+    if (cu && !blTbsOfSo(cu).length) {
+      x.soBienNhan = cu;
+      markDirty(x);
+      log0(`TB ${id}: lấy lại Số biên nhận cũ ${cu} (đổi từ Bước 1 sang Bước ${n})`);
+    }
+    if (n >= 2 && !blSoOf(x)) return `TB ${id} chưa có Số biên nhận – ghi số của hồ sơ trên VBDLIS trước (chưa có hồ sơ thì để Bước 1).`;
+    blUnhold(id);
+    blDat(x, n, 'tay');
+    redoSet(id, false);
+    if (S.blSeen) delete S.blSeen[id]; // tìm hồ sơ ngay, không chờ lượt
+    if (chainTbId() === id) setChainTb(null);
+    return '';
+  }
+  // mốc chuyển bước vừa ghi (10 phút) – cột Bước XL / Quy trình có thể còn là bản cũ → không lùi bước theo trang
+  const blMoi = (x) => {
+    const s = blSt(x);
+    const t = Math.max(...['cv', 'ld', 'trk'].map((k) => +s[k] || 0), (s.fwd && +s.fwd.at) || 0);
+    return Date.now() - t < 10 * 60 * 1000 && !(+s.dat >= t); // mốc do BẠN đặt tay (dat) thì trang luôn đúng hơn
+  };
+  // mốc ld do chuyển thật vừa xong (3 phút, lãnh đạo chưa kịp trả) → chưa tìm; bạn vừa đặt tay Bước 3 / 4 → tìm ngay
+  const blMoiLd = (x) => {
+    const s = blSt(x);
+    return blFresh(x, 'ld') && !(+s.dat >= +s.ld);
+  };
+  // trang cho biết hồ sơ đang ở bước n → đổi trạng thái TB theo trang (lên hoặc lùi). ⏸ / ✓ giữ nguyên
+  function blTheoTrang(x, n) {
+    if (!x || !n || blSt(x).hoan || blDone(x)) return false;
+    const cu = blBuoc(x);
+    if (n > cu) {
+      blSyncMin(x, n);
+      if (blBuoc(x) !== n) blDat(x, n, 'suy');
+      return true;
+    }
+    if (n === cu || blMoi(x)) return false;
+    blDat(x, n, 'suy');
+    return true;
+  }
+  let blListSig = '';
+  function blListSync() {
+    if (S.running || pageWorking() || listBusy()) return;
+    const rows = ldPageRows().filter((r) => !r.dup && stepNo(r.stepText));
+    const ds = rows.map((r) => `${r.so}:${r.stepText}`).join('|');
+    const sig = `${Math.floor(Date.now() / 300000)}|${ds}`; // danh sách đổi, hoặc 5 phút một lần (dòng vừa bỏ qua vì mốc mới)
+    if (!ds || sig === blListSig) return;
+    blListSig = sig;
+    const doi = [];
+    for (const r of rows) {
+      const x = blTbOfSo(r.so);
+      const cu = x && blBuoc(x);
+      if (x && blTheoTrang(x, stepNo(r.stepText))) doi.push(`${x.tb} (${cu}→${blBuoc(x)})`);
+    }
+    if (!doi.length) return;
+    log0(`🔎 cột Bước XL của danh sách → đổi trạng thái: TB ${doi.join(', ')}`);
+    renderTop();
+  }
   function blSyncMin(x, n) {
     if (!x || blSt(x).hoan) return;
     if (n >= 2 && !blSt(x).cv) markStage(x.tb, 'cv', 'suy');
     if (n >= 3 && !blSt(x).ld) markStage(x.tb, 'ld', 'suy');
     if (n >= 5 && !blSt(x).trk) markStage(x.tb, 'trk', 'suy');
-    if (n >= 5 && !blSt(x).tra) markStage(x.tb, 'tra', 'suy');
+    if (n === 4 && !blSt(x).trk && blBuoc(x) !== 4) setMark(x.tb, 'b4', Date.now()); // (1.22.21) lãnh đạo đã trả về: 3 → 4
+    else if (n === 4 && !blSt(x).b4) setMark(x.tb, 'b4', Date.now());
+  }
+  // (1.22.20 – bạn 03/12: “chưa làm từng bước mà đã tích đã xử lý”; TB 8699, 8756, 8833) dấu từng việc (bl2…, bl4…) là của MỘT hồ sơ: số tbStage.sbn.
+  // CSV ghi số biên nhận KHÁC cho TB → dấu cũ là của hồ sơ khác: 🤖 tưởng đã xong nên bỏ qua đơn / pháp lý / giấy tờ. Hồ sơ mở theo số mới → bỏ các dấu
+  // việc của hồ sơ cũ, ghi lại mốc tới bước n đang hiện rồi làm đủ. TB ✓ / ⏸ không đụng
+  const BL_VIEC = /^(b3$|b4$|dat$|bl2|bl4|bl5miss$|blWait$|blLa$|trk|fwd$|don$|donBy$|lech$|cv$|cvBy$|ld$|ldBy$)/;
+  function blDoiHs(C, x, n) {
+    const s = blSt(x);
+    const cu = blSoKey(s.sbn);
+    const so = blSoKey(x && x.soBienNhan);
+    if (!cu || !so || cu === so || s.hoan || s.xong || s.tra) return false;
+    const s2 = { ...s, sbn: blSoDisp(so) };
+    const bo = Object.keys(s2).filter((k) => BL_VIEC.test(k));
+    bo.forEach((k) => delete s2[k]);
+    S.stage[String(x.tb)] = s2;
+    saveStage(String(x.tb));
+    if (n) blSyncMin(x, n);
+    C.step(`TB ${x.tb} đã đổi sang hồ sơ ${so}`).ok(`dấu đã làm là của hồ sơ cũ ${cu} – bỏ, làm đủ từng việc`);
+    log0(`TB ${x.tb}: số biên nhận đổi ${cu} → ${so}, bỏ dấu việc của hồ sơ cũ (${bo.filter((k) => /^bl|^trk$/.test(k)).join(', ')})`);
+    return true;
   }
   // bước của hồ sơ đang làm (bước 2 / 4): theo Quy trình đang mở (dưới cửa sổ con), không có thì theo dấu đã chuyển lãnh đạo
   const BL_WIN4 = /^((cap nhat|chinh sua) du lieu phap ly|luu kho ho so quet|(thong tin )?ho so quet|chon file ho so quet|ket iso)\b/;
@@ -16565,9 +17056,20 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
     const s = blSt(x);
     return !!blSoOf(x) && !!s.ld && !s.trk && !s.xong && !s.tra;
   };
+  // (1.22.18 – bạn 03/12: “đã kết iso nhưng nó không thực hiện trả hồ sơ”) bước 5: đã chuyển “5. Trả kết quả”, chưa Trả hồ sơ
+  const blNeed5 = (x) => {
+    const s = blSt(x);
+    return !!blSoOf(x) && !!s.trk && !s.xong && !s.tra;
+  };
   // tìm ở danh sách mà không thấy → 90 giây sau mới tìm lại TB đó (đang chờ lãnh đạo: 3 phút)
   const BL_SEEN_MS = 90 * 1000;
-  const blSeenOk = (x) => Date.now() - ((S.blSeen || {})[String(x.tb)] || 0) >= (blSt(x).ld ? 2 * BL_SEEN_MS : BL_SEEN_MS);
+  // (1.22.18) TB đã chuyển bước 5 mà vừa tìm không thấy (bl5miss) → 10 phút sau mới tìm lần 2 (giữ qua tải lại trang)
+  const BL5_MS = 10 * 60 * 1000;
+  const blSeenOk = (x) => {
+    const s = blSt(x);
+    if (s.trk && !s.tra && s.bl5miss && Date.now() - s.bl5miss < BL5_MS) return false;
+    return Date.now() - ((S.blSeen || {})[String(x.tb)] || 0) >= (s.ld ? 2 * BL_SEEN_MS : BL_SEEN_MS);
+  };
   const blSeenSet = (x) => {
     S.blSeen = { ...(S.blSeen || {}), [String(x.tb)]: Date.now() };
   };
@@ -16576,14 +17078,14 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
     const t = +blSt(x)[k] || 0;
     return !!t && Date.now() - t < 3 * 60 * 1000;
   };
-  // TB mở ở Danh sách hồ sơ thụ lý – phase 'o' (○: bước 1, 2) / 'd' (◐: bước 4): dòng đang hiện (cột Bước XL cho biết đúng bước) trước,
+  // TB mở ở Danh sách hồ sơ thụ lý – phase 'o' (○: bước 1, 2) / 'd' (◐: bước 5 Trả hồ sơ trước, rồi bước 4): dòng đang hiện (cột Bước XL cho biết đúng bước) trước,
   // rồi TB phải tìm theo số biên nhận
   function blListPick(phase) {
     const ok = (x) => blPickable(x) && !blSt(x).xong && !blSt(x).tra;
     // dòng danh sách có thể là dòng CŨ chưa vẽ lại sau Thực thi → TB cũng phải còn việc đúng pha theo tiến độ
-    const need = phase === 'o' ? (x) => blNeed1(x) || blNeed2(x) : blNeed4;
+    const need = phase === 'o' ? (x) => blNeed1(x) || blNeed2(x) : (x) => blNeed5(x) || blNeed4(x);
     const rows = ldPageRows().filter((r) => !r.dup);
-    const steps = phase === 'o' ? [[1, 'cv'], [2, 'ld']] : [[4, 'trk']];
+    const steps = phase === 'o' ? [[1, 'cv'], [2, 'ld']] : [[5, 'tra'], [4, 'trk']];
     for (const [n, k] of steps)
       for (const r of rows) {
         if (stepNo(r.stepText) !== n) continue;
@@ -16591,7 +17093,7 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
         if (ok(x) && need(x) && !blFresh(x, k)) return x;
       }
     // tìm theo số: TB vừa chuyển lãnh đạo (< 3 phút) chưa tìm (lãnh đạo chưa kịp trả)
-    const l = phase === 'o' ? [...S.data.filter(blNeed1), ...S.data.filter(blNeed2)] : S.data.filter((x) => blNeed4(x) && !blFresh(x, 'ld'));
+    const l = phase === 'o' ? [...S.data.filter(blNeed1), ...S.data.filter(blNeed2)] : [...S.data.filter(blNeed5), ...S.data.filter((x) => blNeed4(x) && !blMoiLd(x)).sort((a, b) => (blBuoc(a) === 3) - (blBuoc(b) === 3))]; // (1.22.21) bước 4 trước, bước 3 (chờ lãnh đạo) tìm sau
     return l.find(ok) || null;
   }
   // TB đã bấm Lưu hồ sơ (bước 1) mà 3 phút vẫn chưa đọc được số, màn hình đã về Tiếp nhận → ⏸ (không tiếp nhận lại – tránh hồ sơ trùng)
@@ -16614,7 +17116,7 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
       if (!ready) {
         try {
           const s = blSt(x);
-          ready = !blSoOf(x) && !s.tn ? !!blFileTB(x, (x.thua || [])[0]) : !blFilesSigned(x).missing.length;
+          ready = !blSoOf(x) && !s.tn && !blVy(x) ? !!blFileTB(x, (x.thua || [])[0]) : !blFilesSigned(x).missing.length;
         } catch (e) {}
       }
       if (ready) setMark(x.tb, 'blWait', null);
@@ -16697,8 +17199,11 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
   // (bạn: “phải làm hết các đơn ở trạng thái chưa xong mới làm đến các đơn ở trạng thái đã nhập chưa xong, không được làm lẫn lộn”)
   // ○ còn việc: TB chưa tiếp nhận, TB đã có số mà chưa chuyển bước 2 / chưa chuyển lãnh đạo
   const blOWork = () => !!blRecvNext() || S.data.some((x) => (blNeed1(x) || blNeed2(x)) && blPickable(x));
-  // ◐ còn việc: TB đã chuyển lãnh đạo, chưa chuyển bước 5 (tìm xem lãnh đạo đã trả về bước 4 chưa)
-  const blDWork = () => S.data.some((x) => blNeed4(x) && blPickable(x)) || blAdoptTbs().length > 0;
+  // ◐ còn việc: TB đã chuyển lãnh đạo, chưa chuyển bước 5 (tìm xem lãnh đạo đã trả về bước 4 chưa); (1.22.18) TB đã chuyển bước 5, chưa Trả hồ sơ
+  // (1.22.32 – bạn 03/12: “bỏ cái bước vào Mở “Nhập đăng ký” – đọc chủ hộ và các thửa của hồ sơ”) 🤖 KHÔNG tự mở hồ sơ bước 4 lạ ở danh sách để tìm TB chưa có
+  // số nữa. Cửa sổ “Nhập đăng ký” do BẠN mở (blNhanHere 'don') thì vẫn nhận như cũ
+  const BL_NHAN_MO = false;
+  const blDWork = () => S.data.some((x) => (blNeed4(x) || blNeed5(x)) && blPickable(x)) || (BL_NHAN_MO && blAdoptTbs().length > 0);
   // ----- (01/12) hồ sơ đã có trên VBDLIS ở bước 4 mà TB chưa có số (CSV “Bước 4 – đã có trên VBDLIS”) → 🤖 nhận hồ sơ -----
   const BL_FOREIGN_KEY = 'vbdlis-dien-nhanh-blforeign';
   const blForeignGet = () => {
@@ -16735,7 +17240,7 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
     );
   // dòng bước 4 ở trang danh sách đang hiện: số chưa thuộc TB nào, chưa xét, dòng có tên người nộp của một TB chờ nhận → số đó
   function blAdoptPick() {
-    if (!blAdoptTbs().length) return '';
+    if (!BL_NHAN_MO || !blAdoptTbs().length) return '';
     const names = blAdoptNames();
     if (!names.length) return '';
     for (const r of ldPageRows()) {
@@ -16749,7 +17254,7 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
   }
   // không còn dòng nào để xét ở trang này → bỏ lọc (ô tìm có số) / trang sau / 5 phút sau về trang 1
   function blAdoptPage() {
-    if (!blAdoptTbs().length || listBusy()) return '';
+    if (!BL_NHAN_MO || !blAdoptTbs().length || listBusy()) return '';
     const sb = sbnSearch();
     if (sb && String(sb.input.value || '').trim()) return `blpg:reset:${blMin()}`;
     const pg = ldPager();
@@ -16759,18 +17264,28 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
   }
   const blIdleNote = () => {
     const nLd = S.data.filter((x) => blNeed4(x) && !blSkip(x)).length;
+    const nTra = S.data.filter((x) => blNeed5(x) && !blSkip(x)).length;
     const nAd = blAdoptTbs().length;
     const nF = Object.keys(blForeignGet()).filter(blForeignHas).length;
     // dòng bước 4 ở trang này chưa thuộc TB nào mà không ghi tên người nộp của TB chờ nhận → 🤖 không mở (không đụng hồ sơ người khác)
     const r4 = nAd && onListPage() ? ldPageRows().filter((r) => !r.dup && stepNo(r.stepText) === 4 && !blTbsOfSo(blSoKey(r.so)).length && !blForeignHas(blSoKey(r.so))).length : 0;
     blNote(
       `🤖 Xã Bắc Lũng: chưa có việc – ${
-        nAd
+        nAd && !BL_NHAN_MO
+          ? `TB ${blAdoptTbs().slice(0, 6).map((x) => esc(String(x.tb))).join(', ')}${nAd > 6 ? '…' : ''} ở bước 4 mà chưa có Số biên nhận – bạn ghi số ở tab Dữ liệu (hoặc nạp lại file CSV có số) là 🤖 làm; `
+          : nAd
           ? `${nAd} TB chờ nhận hồ sơ ở bước 4 nhưng danh sách không còn dòng bước 4 nào chưa xét${nF ? ` (${nF} hồ sơ không thuộc dữ liệu)` : ''}${
               r4 ? ` – trang này có ${r4} hồ sơ bước 4 không ghi tên người nộp của TB nào đang chờ (🤖 không mở hồ sơ của người khác)` : ''
             } – 🤖 xét lại sau; `
           : ''
-      }${nLd ? `${nLd} TB đang chờ lãnh đạo trả về bước 4 (🤖 tìm lại định kỳ)` : nAd ? '' : 'mọi TB đã xong hoặc đang tạm hoãn'}${blWaitTxt()}.`
+      }${
+        [
+          nLd ? `${nLd} TB đang chờ lãnh đạo trả về bước 4 (🤖 tìm lại định kỳ)` : '',
+          nTra ? `${nTra} TB đã chuyển bước 5 mà chưa thấy ở danh sách để Trả hồ sơ (🤖 tìm lại sau 10 phút)` : '',
+        ]
+          .filter(Boolean)
+          .join('; ') || (nAd ? '' : 'mọi TB đã xong hoặc đang tạm hoãn')
+      }${blWaitTxt()}.`
     );
   };
   // một tài khoản chuyên viên làm hết: tiếp nhận (bước 1) → chuyển bước 2 cho chính mình → nhập đơn (bước 2) → chuyển lãnh đạo; lãnh đạo trả về →
@@ -16779,7 +17294,7 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
   // hồ sơ chưa xét)
   function blNhanHere(so, from) {
     const k = blSoKey(so || '');
-    if (!k || blTbsOfSo(k).length || blForeignHas(k) || !blAdoptTbs().length) return '';
+    if ((from === 'qt' && !BL_NHAN_MO) || !k || blTbsOfSo(k).length || blForeignHas(k) || !blAdoptTbs().length) return '';
     const m = qtModal();
     if (!m || qtVariant(qtRows(m)) !== 'kq') return '';
     return `blnhan:${k}:${from}`;
@@ -16808,11 +17323,12 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
         const m = qtModal();
         const rows = m ? qtRows(m) : [];
         const v = qtVariant(rows);
-        if (!['tn', 'cv', 'kq'].includes(v) || qtFilterText(m)) return '';
+        if (!['tn', 'cv', 'kq', 'tra'].includes(v) || qtFilterText(m)) return '';
         const x = v === 'tn' ? await blScreenTb(true) : await blHereTb(true);
         if (!x && v === 'kq') return blNhanHere(await blSoHere(), 'qt'); // (1.22.2) Quy trình bước 4 của hồ sơ chưa thuộc TB nào → nhận tại chỗ
         if (!x || blSkip(x) || blDone(x)) return '';
         const ticks = rows.map((r) => (r.chk && r.chk.checked ? 1 : 0)).join('');
+        if (v === 'tra') return `bltra:${x.tb}:${ticks}`;
         return v === 'tn' ? `blqt1:${x.tb}:${ticks}` : v === 'cv' ? `blqt2:${x.tb}:${ticks}` : `blkq:${x.tb}:${qtSig(rows)}`;
       }
       if (BL_TASK_WIN.some((re) => re.test(k))) {
@@ -16829,7 +17345,7 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
       if (x && !blSkip(x) && !blDone(x) && !S.autoHold.has(String(x.tb))) {
         const s = blSt(x);
         if (!blSoOf(x)) return `blhs:${x.tb}`;
-        if ((!s.cv && !s.ld) || blNeed2(x) || (blNeed4(x) && !blOWork())) return `blgo:${x.tb}:${blMin()}`;
+        if ((!s.cv && !s.ld) || blNeed2(x) || ((blNeed4(x) || (blNeed5(x) && blSeenOk(x))) && !blOWork())) return `blgo:${x.tb}:${blMin()}`;
       }
     } else if (btnLuuHoSo() && !onList) {
       // màn hình Tiếp nhận hồ sơ
@@ -16868,6 +17384,7 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
     }
     if (onList) {
       noteListUrl();
+      blListSync(); // (1.22.21) cột Bước XL → trạng thái TB
       if (!manual && !blListQuiet()) return '';
       // ○ trước: TB đã có số còn ở bước 1 / 2; còn TB chưa tiếp nhận → sang Tiếp nhận hồ sơ; hết ○ mới làm ◐ (bước 4)
       const x1 = blListPick('o');
@@ -16956,6 +17473,7 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
 
   // ----- chạy (trong runAll – khung catch / finally như Việt Yên): chữ ký → phần việc -----
   async function blRun(sig0, C) {
+    blMo5Sweep(); // (1.22.18) dấu ✓ cũ (chưa Trả hồ sơ) bị ghi đè trở lại → bỏ lại
     blRelSweep(); // (1.22.2) dấu ⏸ đã bỏ khi cập nhật mà bị ghi đè trở lại → bỏ lại
     // (soát 01/12) 🤖 tắt → bộ máy Bắc Lũng không tự làm gì (các bước có bấm Lưu hồ sơ / Lưu / Hoàn tất / Chuyển tiếp – như luật “tắt 🤖 = không bấm nút lưu”)
     if (!AUTO()) {
@@ -16996,11 +17514,16 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
       if (kind === 'blgo') return await blGo(C, x, sig);
       if (BL_STEP1.test(kind)) return await blCall('buoc1', C, x, sig);
       if (kind === 'blqt2') {
+        blTheoTrang(x, 2); // (1.22.21)
         blSyncMin(x, 2); // Quy trình bước 2 đang mở → hồ sơ đã chuyển bước 2 (dấu có thể chưa kịp ghi)
         setChainTb(x.tb); // (ghi mốc ld bỏ “TB đang làm” – đặt lại)
         return await blCall('buoc2', C, x, sig);
       }
+      if (kind === 'bltra') return await blTra(C, x);
+      if (kind === 'blres' && /^tra ho so\b/.test(sig.split(':').slice(2).join(':'))) return await blTraWin(C, x);
       if (kind === 'blkq') {
+        blDoiHs(C, x, 4); // (1.22.20)
+        if (blSt(x).trk && !blDone(x)) return await blLai4(C, x);
         blSyncMin(x, 4); // Quy trình 5 tác vụ → lãnh đạo đã trả về bước 4: ghi mốc còn thiếu – lần làm tiếp ở cửa sổ con rẽ đúng bước 4
         setChainTb(x.tb);
         return await blCall('buoc4', C, x, sig);
@@ -17021,6 +17544,7 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
       f = (window.__vbdlisBL || {})[name];
     }
     if (typeof f !== 'function') blModsStop(name);
+    if (name !== 'buoc1') blDoiHs(C, x, name === 'buoc4' ? 4 : 2); // (1.22.20)
     return f(blKit(), C, x, sig);
   }
   // (1.22.1) không có phần Bắc Lũng thì 🤖 không làm được gì ở Bắc Lũng → TẮT 🤖, không ⏸ TB (không phải lỗi của TB; bản 1.22.0 ⏸ từng TB vừa
@@ -17054,12 +17578,17 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
   function blModsWarn() {
     blEnsureModules()
       .then((ok) => {
+        if (!ok && isLd()) return; // (1.22.39 – bạn 04/12) vai trò Lãnh đạo không dùng tệp bl-buoc*.js – không báo, 🤖 lãnh đạo chạy như thường
         if (!ok)
           setEvt(
             '⚠ Thiếu phần Xã Bắc Lũng (tệp bl-buoc*.js) – Chrome còn chạy bản cũ của tiện ích: mở <b>chrome://extensions</b>, bấm nút <b>↻ (Tải lại)</b> ở “VBDLIS Điền Nhanh”, rồi F5 trang VBDLIS và bật lại 🤖.',
             true
           );
-        else blRelease();
+        else {
+          blRelease();
+          blMo5();
+          setTimeout(() => isBL() && blDanhMuc().catch(() => {}), 4000); // (1.22.18)
+        }
       })
       .catch(() => {});
   }
@@ -17071,6 +17600,11 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
   // (1.22.2 – trang thật 01/12) bỏ ⏸ ngay lúc trang vừa tải lại: lần ghi trễ của trang trước ghi đè lại dấu ⏸ cũ → ghi “dấu vân tay” (giờ của dấu ⏸
   // đã bỏ) vào tbOpts.blRelAt; dấu ⏸ đúng giờ đó quay lại thì bỏ lại (blRelSweep – 3 giây, 15 giây sau và mỗi lượt 🤖)
   const BL4_KEYS = ['bl4don', 'bl4pl', 'bl4gt', 'bl4lk', 'bl4iso', 'bl4P'];
+  //  • (1.22.16 – trang thật 03/12) ⏸ ở “Chủ hộ: nút +” (bản cũ không thấy chữ “Chủ hộ” vẽ bằng CSS – bước 2 TB nào cũng dừng), ⏸ ở “Chọn thửa đầu…” (đơn
+  //    trống), ⏸ “2 phút chưa thấy tải xong” (Chrome bị che, hẹn giờ chậm).
+  //  • (1.22.17) như trên + ⏸ ở “Cửa sổ thửa đất → Lưu” (bước 4) – bản này chờ trang đổ xong ô, điền ô trống, bấm lại.
+  //  • (1.22.18) “Thửa đất đã tồn tại”: TB nhiều thửa → thử thửa kế tiếp (1.22.17 dừng ngay – trang ẩn cửa sổ đơn); TB một thửa: (1.22.19 – bạn 03/12) bỏ qua Lưu thửa, làm tiếp → bỏ ⏸.
+  const BL_REL_16 = /vuong o buoc “?chu ho: nut “\+|vuong o buoc “?chon thua dau tren cay|vuong o buoc “?cua so thua dat/;
   const BL_REL_STEP4 = /vuong o buoc “?(giay to dinh kem: bam “cap nhat|luu kho: bam “\+)/;
   function blUnhold(id) {
     const s = S.stage[id] || {};
@@ -17098,7 +17632,75 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
       const a = !!s.hoan && !!s.bl4iso && !s.trk && !s.tra && /chon nguoi nhan/.test(ly);
       const b = !!h && h.kind === 'err' && !!blSoOf(x) && !BL4_KEYS.some((k) => s[k]) && /vuong o buoc “?(tu dong|ghep ho so)/.test(norm(h.why || ''));
       const c = !!s.hoan && !!blSoOf(x) && !s.trk && !s.tra && BL_REL_STEP4.test(ly);
-      if (!a && !b && !c) continue;
+      const d = !!s.hoan && !!blSoOf(x) && !s.trk && !s.tra && (BL_REL_16.test(ly) || /2 phut chua thay tai xong|chon ho so can xu ly/.test(norm(s.hoan.loi || '')));
+      // (1.22.28) ⏸ ở bước 2 vì MỌI thửa “đã tồn tại” – bạn 03/12: tích hết, chuyển lãnh đạo → bỏ ⏸ làm tiếp (chỉ đúng câu này; ⏸ “đã tồn tại” khác giữ)
+      // (1.22.31) ⏸ ở bước 2 vì tiện ích bỏ cuộc sớm: “…” bấm 1 lần không ra số; ô Tổ dân phố đang dựng lại – đơn chưa lưu → làm lại
+      const b31 = !!s.hoan && !!blSoOf(x) && !s.ld && !s.trk && !s.tra && !s.bl2lt && !s.htClick && /lay so thu tu ma o van trong \(20 giay|khong chon duoc to dan pho/.test(norm(s.hoan.loi || ''));
+      // (1.22.33) ⏸ vì 3 chỗ bỏ cuộc sớm: “+” giấy tờ chưa ra dòng (bước 4), cửa sổ thửa không đóng (bước 2, đơn chưa lưu), hộp Thông báo chưa có chữ → làm lại một lần
+      const l33 = norm((s.hoan && s.hoan.loi) || '');
+      const b33 = !!s.hoan && !!blSoOf(x) && !s.trk && !s.tra && (/roi ma chua thay dong/.test(l33) || /trang bao: .?thong bao: ×/.test(l33) || (!s.ld && !s.bl2lt && !s.htClick && /cua so thua nhung cua so chua dong/.test(l33)));
+      // (1.22.34) ⏸ ở Lưu kho “0 đơn” mà ô pháp lý chỉ được đánh dấu vì trang báo “Không thể cập nhật…” (không có bl4plOk / bl4tr) → bỏ ⏸ một lần, làm lại từ pháp lý
+      const b34 = !!s.hoan && !!blSoOf(x) && !s.trk && !s.tra && !!s.bl4pl && !s.bl4plOk && !s.bl4tr && !s.bl4lk && !s.bl4P && /danh sach don dang ky: 0 don/.test(l33);
+      // (1.22.35) ⏸ vì pháp lý bị từ chối “không có thời hạn sử dụng” ở bản 1.22.34 (chưa biết tự điền) → bỏ ⏸ một lần, làm lại từ pháp lý
+      const b35 = !!s.hoan && !!blSoOf(x) && !s.trk && !s.tra && !s.bl4plOk && !s.bl4lk && !!s.bl4plL && !s.bl4plL.sua && /khong co thoi han/.test(norm(s.bl4plL.loi || ''));
+      // (1.22.36) như trên nhưng 1.22.35 đã mở lại đơn mà trang vẫn báo thiếu (chưa ghi lại được ô Thời hạn SD đang có gì – chưa có bl4plL.doc) → thêm đúng một lần
+      const b36 = !!s.hoan && !!blSoOf(x) && !s.trk && !s.tra && !s.bl4plOk && !s.bl4lk && !!s.bl4plL && !!s.bl4plL.sua && !s.bl4plL.doc && /khong co thoi han/.test(norm(s.bl4plL.loi || ''));
+      // (1.22.37) ⏸ vì nhập lại đơn xong mà hồ sơ ở bước 4 (“không phải bước 2”) → sang bước 4 làm tiếp
+      // (1.22.38) ⏸ vì pháp lý từ chối “không có thời hạn sử dụng” / “Không tìm thấy dữ liệu biến động” (cách 1.22.35–36 không qua) → bỏ ⏸ một lần,
+      // làm lại pháp lý – lần này 🤖 nhập lại đơn như bước 2 (Hoàn tất)
+      const l38 = norm(`${(s.hoan && s.hoan.loi) || ''} ${(s.hoan && s.hoan.lyDo) || ''} ${(s.bl4plL && s.bl4plL.loi) || ''}`);
+      if (s.hoan && blSoOf(x) && !s.trk && !s.tra && !s.bl4plOk && !s.bl4lk && !s.bl2ve && /khong co thoi han|khong tim thay du lieu bien dong/.test(l38)) {
+        rel[id] = s.hoan.at;
+        blUnhold(id);
+        S.stage[id] = { ...(S.stage[id] || {}), bl4pl: null };
+        saveStage(id);
+        out.push(id);
+        continue;
+      }
+      if (s.hoan && s.don && !s.ld && blSoOf(x) && /luu kho ho so quet.*khong phai buoc 2/.test(l33)) {
+        rel[id] = s.hoan.at;
+        blUnhold(id);
+        blTheoTrang(x, 4);
+        out.push(id);
+        continue;
+      }
+      if (b34 || b35 || b36) {
+        rel[id] = s.hoan.at;
+        blUnhold(id);
+        S.stage[id] = { ...(S.stage[id] || {}), bl4pl: null };
+        if (b36) S.stage[id].bl4plL = { ...s.bl4plL, sua: 0, xong: 0 };
+        saveStage(id);
+        out.push(id);
+        continue;
+      }
+      if (b33) {
+        rel[id] = s.hoan.at;
+        blUnhold(id);
+        out.push(id);
+        continue;
+      }
+      if (b31) {
+        rel[id] = s.hoan.at;
+        blUnhold(id);
+        // đã bấm “…” đủ 3 lần (đơn chưa lưu lần nào) → cho thêm đúng 1 lần, không thì bỏ ⏸ xong lại dừng ngay
+        if (+s.bl2sttN >= 3) {
+          S.stage[id] = { ...(S.stage[id] || {}), bl2sttN: 2 };
+          saveStage(id);
+        }
+        out.push(id);
+        continue;
+      }
+      const tr = !!s.hoan && !!blSoOf(x) && !s.ld && !s.trk && !s.tra && /^ca \d+ thua cua tb/.test(norm(s.hoan.loi || '')) && (x.thua || []).length > 0 && x.thua.every((t) => (s.bl2bo || {})[`${String(t.soTo).trim()}_${String(t.soThua).trim()}`]);
+      if (tr) {
+        rel[id] = s.hoan.at;
+        blUnhold(id);
+        out.push(id);
+        continue;
+      }
+      if (!a && !b && !c && !d) continue;
+      // (1.22.22) ⏸ vì “Thửa đất đã tồn tại”: KHÔNG tự bỏ – các TB này đang thiếu file đơn, bạn chốt 03/12 “cái chưa có để tạm hoãn” (1.22.21 đã lỡ tự bỏ ⏸ của
+      // 8021, 8033). Muốn làm tiếp thì bạn đổi ô Trạng thái
+      if (/da ton tai|chua co don dang ky nao|phap ly chua cap nhat duoc/.test(norm((s.hoan && s.hoan.loi) || ''))) continue; // (1.22.35) hai câu sau: 🤖 đã làm lại rồi, chờ bạn
       if (s.hoan && s.hoan.at) rel[id] = s.hoan.at;
       blUnhold(id);
       out.push(id);
@@ -17151,20 +17753,131 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
       }, 1200);
     }
   }
+  // ----- (1.22.18 – bạn 03/12: “đã kết iso nhưng nó không thực hiện trả hồ sơ”) bước 5: Trả hồ sơ → ✓ Xong -----
+  const blCloseQt = async () => (await act('closeTop', { win: '^quy trinh xu ly' })).some((f) => f && f.ok);
+  // Quy trình “Kết ISO” + “Trả hồ sơ” đang mở: kiểm đúng hồ sơ của TB → phần Trả hồ sơ của Việt Yên (Xử lý tác vụ → Thực hiện → Đồng ý → ✓ Xong)
+  async function blTra(C, x) {
+    const id = String(x.tb);
+    const q = await qtSettled(C.alive);
+    if (!q || q.v !== 'tra') throw new Error('cửa sổ Quy trình xử lý (Kết ISO + Trả hồ sơ) chưa tải xong hoặc vừa đổi – chưa Trả hồ sơ');
+    await blCheckSo(x);
+    blSyncMin(x, 5);
+    setChainTb(x.tb);
+    await C.runTra(q);
+    if (!blSt(x).tra) return;
+    if (chainTbId() === id) setChainTb(null);
+    // ô “Đã xử lý” của Trả hồ sơ đã tích sẵn (đã trả từ trước): Quy trình còn mở → đóng
+    const m = qtModal();
+    if (m && qtVariant(qtRows(m)) === 'tra') await blCloseQt();
+  }
+  // Quy trình bước 4 còn mở / vừa mở lại của TB đã ghi chuyển bước 5 → đóng (không lưu gì), 3 phút sau mở lại từ danh sách mới kết luận
+  async function blLai4(C, x) {
+    blSeenSet(x);
+    if (chainTbId() === String(x.tb)) setChainTb(null);
+    const c = C.step('Quy trình bước 4 của TB đã chuyển bước 5');
+    if (!(await blCloseQt())) throw new Error('chưa đóng được Quy trình xử lý – bạn đóng giúp rồi 🤖 làm tiếp');
+    c.skip('đóng Quy trình – lát nữa mở lại hồ sơ từ danh sách để Trả hồ sơ');
+  }
+  // cửa sổ “Trả hồ sơ” còn mở từ lần chạy trước: đã bấm “Thực hiện” mà chưa rõ kết quả → hỏi bạn (không bấm lại); chưa bấm → đóng, làm lại từ Quy trình
+  async function blTraWin(C, x) {
+    const id = String(x.tb);
+    const f = blSt(x).fwd;
+    if (f && f.k === 'tra' && Date.now() - (f.at || 0) < 30 * 60 * 1000)
+      throw ask(
+        `đã bấm “Thực hiện” Trả hồ sơ lúc ${fmtTime(f.at)} mà chưa xác nhận – kiểm tra trên VBDLIS: đã trả thì bấm “Đã trả – ✓ Xong”, chưa trả thì bấm “Chưa trả – làm lại”`,
+        actBtn('markTra', id, `Đã trả – ✓ Xong TB ${id}`) + ' ' + actBtn('clearFwd', id, `Chưa trả – làm lại TB ${id}`, ' data-k="tra"')
+      );
+    const c = C.step('Cửa sổ “Trả hồ sơ” đang mở');
+    if (S.opts.thuThucThi) return c.skip('đang “Chạy thử” – bạn tự bấm Thực hiện → Đồng ý');
+    if (!(await act('closeTop', { win: '^tra ho so' })).some((y) => y && y.ok)) throw new Error('chưa đóng được cửa sổ “Trả hồ sơ” – bạn đóng giúp rồi 🤖 làm tiếp');
+    c.ok('chưa bấm “Thực hiện” – đóng (không lưu), làm lại từ Quy trình');
+  }
+  // TB đã chuyển bước 5 mà tìm không thấy ở danh sách: 2 lần, cách nhau ≥ 10 phút → coi như đã trả (bạn / người khác trả) – như Việt Yên, ghi “suy ra”
+  async function blGone5(C, x) {
+    const s = blSt(x);
+    if (s.dsNo || Date.now() - (+s.trk || 0) < BL5_MS) return;
+    if (!s.bl5miss) return setMark(x.tb, 'bl5miss', Date.now());
+    if (Date.now() - s.bl5miss < BL5_MS) return;
+    markStage(x.tb, 'tra', 'ds');
+    setEvt(`✓ TB ${esc(String(x.tb))} – ${esc(whoOf(x))}: đã chuyển bước 5 và không còn ở Danh sách hồ sơ thụ lý (tìm 2 lần) – coi như đã Trả hồ sơ. Sai thì đổi lại ở ô Trạng thái.`);
+  }
+  // MỘT lần (tbOpts.bl5mo): bản trước ghi ✓ Xong ngay khi chuyển “5. Trả kết quả” mà chưa Trả hồ sơ → đổi các TB đó về ◐, 🤖 tìm ở danh sách:
+  // còn thì Trả hồ sơ, không còn (tìm 2 lần) thì ✓ lại. Chỉ dấu 🤖 tự ghi (auto / suy), không đụng TB bạn tự đổi ✓.
+  // Lần ghi trễ của trang trước có thể ghi dấu ✓ cũ trở lại → giữ “dấu vân tay” (giờ của dấu tra) để bỏ lại, như blRelSweep
+  function blUntra(id) {
+    const s2 = { ...(S.stage[id] || {}) };
+    if (!s2.trk) {
+      s2.trk = s2.tra;
+      s2.trkBy = 'suy';
+    }
+    ['tra', 'traBy', 'xong', 'xongBy', 'fwd', 'bl5miss'].forEach((k) => delete s2[k]);
+    S.stage[id] = s2;
+    saveStage(id);
+  }
+  function blMo5() {
+    if (!isBL() || !S.initDone || S.opts.bl5mo || !S.data.length) return;
+    const at = {};
+    for (const x of S.data) {
+      const id = String(x.tb);
+      const s = blSt(x);
+      if (!blSoOf(x) || !s.tra || !['auto', 'suy'].includes(s.traBy)) continue;
+      at[id] = s.tra;
+      blUntra(id);
+    }
+    S.opts = { ...S.opts, bl5mo: at };
+    safeSet({ tbOpts: S.opts });
+    const out = Object.keys(at);
+    if (!out.length) return;
+    log0(`↩ bản ${PANEL_VERSION}: ${out.length} TB đã chuyển bước 5 mà chưa Trả hồ sơ → ◐: ${out.join(', ')}`);
+    setEvt(`↩ ${out.length} TB Bắc Lũng trước đây ghi ✓ ngay khi chuyển bước 5 (chưa <b>Trả hồ sơ</b>) → đổi về ◐, 🤖 tìm lại và Trả hồ sơ: TB ${esc(out.join(', '))}.`);
+    setTimeout(blMo5Sweep, 3000);
+    setTimeout(blMo5Sweep, 15000);
+    try {
+      renderTop();
+    } catch (e) {}
+  }
+  function blMo5Sweep() {
+    try {
+      const at = (S.opts && S.opts.bl5mo) || {};
+      if (!isBL()) return;
+      const back = Object.keys(at).filter((id) => (S.stage[id] || {}).tra === at[id]);
+      back.forEach(blUntra);
+      if (back.length) log0(`↩ dấu ✓ cũ của TB ${back.join(', ')} quay lại (lần ghi trễ của trang trước) – đã bỏ lại`);
+    } catch (e) {}
+  }
   // Danh sách hồ sơ thụ lý → mở hồ sơ của TB → làm bước theo Quy trình hiện ra
   async function blGo(C, x, sig) {
     const r = await blOpenDossier(C, x);
     if (r.none) {
       blSeenSet(x);
       if (chainTbId() === String(x.tb)) setChainTb(null);
+      if (blNeed5(x) && !r.failed) await blGone5(C, x);
       return;
     }
+    if (blSt(x).bl5miss) await setMark(x.tb, 'bl5miss', null);
+    blDoiHs(C, x, BL_QT_STEP[r.v] || 0); // (1.22.20)
+    if (r.v === 'kq' && blNeed5(x)) {
+      // (1.22.18) đã ghi chuyển bước 5 mà hồ sơ vừa mở lại vẫn là Quy trình bước 4: mới chuyển (3 phút) → trang chưa kịp đổi, lần sau mở lại; cũ hơn →
+      // theo màn hình: hồ sơ còn ở bước 4 → bỏ dấu chuyển bước 5, làm nốt bước 4
+      if (blFresh(x, 'trk')) return blLai4(C, x);
+      C.step('Hồ sơ vẫn ở bước 4').ok('tiến độ ghi đã chuyển bước 5 – theo màn hình VBDLIS: làm nốt bước 4');
+      const s2 = { ...blSt(x) };
+      ['trk', 'trkBy', 'fwd'].forEach((k) => delete s2[k]);
+      S.stage[String(x.tb)] = s2;
+      saveStage(String(x.tb));
+    }
     const n = BL_QT_STEP[r.v] || 0;
+    // (1.22.21) tiến độ ghi bước sau mà Quy trình trên trang ở bước trước → theo trang, làm đúng bước đang mở
+    if (n && n !== blBuoc(x)) {
+      const cu = blBuoc(x);
+      if (blTheoTrang(x, n) && n < cu) C.step(`Hồ sơ đang ở bước ${n}`).ok(`tiến độ ghi bước ${cu} – theo trang VBDLIS, làm bước ${n}`);
+    }
     if (n) blSyncMin(x, n);
     if (n === 2 || n === 4) setChainTb(x.tb); // (ghi mốc ld bỏ “TB đang làm” – đặt lại: cửa sổ con mở sau đó vẫn biết của TB nào)
     if (r.v === 'tn') return blCall('buoc1', C, x, sig);
     if (r.v === 'cv') return blCall('buoc2', C, x, sig);
     if (r.v === 'kq') return blCall('buoc4', C, x, sig);
+    if (r.v === 'tra') return blTra(C, x);
     // hồ sơ đang ở bước không phải việc của chuyên viên (lãnh đạo ký duyệt / trả kết quả) → đóng Quy trình (không lưu gì), làm TB khác.
     // Quy trình lạ (tác vụ tiện ích không biết / dòng không có ô “Đã xử lý”): lần 2 trong 1 ngày → ⏸ TB (không mở – đóng lặp mãi)
     blSeenSet(x);
@@ -17770,10 +18483,16 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
       let row = null;
       const ex = listBusy() ? [] : exactRows(so);
       // dòng đang hiện chỉ dùng khi cột Bước XL đúng bước cần làm (danh sách có thể chưa vẽ lại sau Thực thi) – không thì tìm lại (tải lại dòng)
-      const want = blNeed4(x) ? [4] : [1, 2];
+      const want = blNeed5(x) ? [5] : blNeed4(x) ? [4] : [1, 2];
       if (ex.length === 1 && want.includes(stepNo(rowStepText(ex[0])))) row = ex[0];
       else {
-        const r = await searchList({ tb: x.tb, soBienNhan: so }, C.alive);
+        let r = null;
+        const gos = blSoGo(x);
+        for (const go of gos.length ? gos : ['']) {
+          if (r) c.wait(`không thấy – thử cách viết “${go}”…`);
+          r = await searchList({ tb: x.tb, soBienNhan: so, go }, C.alive);
+          if (r.err || r.dup || r.row || !r.none) break; // thấy / trùng / lần tìm hỏng → thôi; chỉ khi danh sách TRỐNG mới thử cách viết khác
+        }
         if (r.err) throw new Error(r.err);
         if (r.dup) throw ask(`danh sách có ${r.dup} hồ sơ cùng số ${so} – tiện ích không chọn`, '');
         if (!r.row) {
@@ -17787,10 +18506,23 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
       await blPickRow(C, row, so);
       await sleep(1200);
     }
-    return blOpenQt(C, so, step);
+    // (1.22.17 – trang thật 03/12, TB 8580) trang báo “Vui lòng chọn hồ sơ cần xử lý” (danh sách vừa vẽ lại) → bấm lại dòng rồi bấm lại, tới 3 lần
+    for (let lan = 1; ; lan++)
+      try {
+        return await blOpenQt(C, so, step);
+      } catch (e) {
+        if (!e || !e.chonHoSo || lan >= 3) throw e;
+        C.stopIf();
+        await sleep(1500);
+        const rs = exactRows(so);
+        if (rs.length !== 1) throw e;
+        await blPickRow(C, rs[0], so, true);
+        await sleep(1200);
+      }
   }
   // bấm vào dòng hồ sơ CHẬM, CHẮC (như Việt Yên): ô chữ → ô đầu → cả dòng, chờ dòng được chọn / khung Thông tin hồ sơ hiện đúng số
-  async function blPickRow(C, row0, so) {
+  // lai (1.22.17): trang vừa báo “Vui lòng chọn hồ sơ cần xử lý” dù dòng trông như đã chọn → bấm lại dòng
+  async function blPickRow(C, row0, so, lai) {
     const c = C.step(`Bấm vào hồ sơ ${so}`);
     let row = row0;
     try {
@@ -17802,6 +18534,11 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
       return n.length === 1 ? n[0] : n.length ? '?' : '';
     };
     const p0 = panel();
+    if (lai && rowSelected(row)) {
+      clickRowCell(row, 'plain');
+      await sleep(1000);
+      if (!row.isConnected) row = exactRows(so)[0] || row;
+    }
     if (rowSelected(row) && (!p0 || p0 === so)) {
       S.listPick = { so, at: Date.now() };
       return c.ok('dòng đã được chọn sẵn');
@@ -17842,6 +18579,7 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
     const tq = Date.now();
     clickPage(b);
     let got = false;
+    let rong = 0; // (1.22.33 – trang thật 03/12, TB 8157: “Thông báo: ×”) hộp chưa hiện chữ → chờ tới ~6 giây rồi mới kết luận
     for (let i = 0; i < 60 && !got; i++) {
       C.stopIf();
       await sleep(400);
@@ -17849,12 +18587,17 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
       if (m && qtRows(m).length) got = true;
       else {
         const d = await C.dlgNow([], true);
+        if (d && !norm(`${d.title || ''} ${d.text || ''}`).replace(/thong bao|[^a-z0-9]/g, '') && rong++ < 15) continue;
         if (d) {
           needYou('Trang báo – bạn xem', 'bad');
           throw ask(`bấm “Xử lý hồ sơ”, trang báo: “${(d.text || d.title || '').slice(0, 200)}” – tiện ích dừng`, '');
         }
         const bad = toastsSince(tq).find(toastBad);
-        if (bad) throw new Error(`bấm “Xử lý hồ sơ”, trang báo “${bad.raw.slice(0, 150)}”`);
+        if (bad) {
+          const e = new Error(`bấm “Xử lý hồ sơ”, trang báo “${bad.raw.slice(0, 150)}”`);
+          e.chonHoSo = /chon ho so|chua chon/.test(norm(bad.text || bad.raw || ''));
+          throw e;
+        }
       }
     }
     if (!got) throw new Error('bấm “Xử lý hồ sơ” rồi mà chưa thấy cửa sổ “Quy trình xử lý”');
@@ -17891,7 +18634,7 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
     5: { re: /^5\b.*tra ket qua/, k: 'trk', who: 'bước 5 – Trả kết quả', name: '5. Trả kết quả', acc: null }, // người nhận: xem blForward
   };
   // (Quy trình đang mở) “Chuyển tiếp” – không tích gì thêm → cửa sổ chọn người (mở sẵn cũng được) → đúng bước “(Tiếp theo)” → đúng Tên tài khoản →
-  // ghi dấu đang chuyển → Thực thi → “Thực thi lệnh thành công” → mốc cv / ld / trk (+ tra = ✓ Xong khi chuyển bước 5)
+  // ghi dấu đang chuyển → Thực thi → “Thực thi lệnh thành công” → mốc cv / ld / trk (1.22.18: ✓ Xong khi Trả hồ sơ xong)
   async function blForward(C, x, opt) {
     const n = +((opt && opt.step) || 0);
     const F = BL_FWD[n];
@@ -18011,10 +18754,14 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
       throw ask(`đã bấm “Thực thi” nhưng ${r.why} – bạn xem lại trang (chưa chuyển thì bấm nút dưới)`, actBtn('clearFwd', id, `Chưa chuyển – làm lại TB ${id}`, ` data-k="${F.k}"`));
     }
     markStage(id, F.k, r.sure ? 'auto' : 'suy');
-    if (n === 5) markStage(id, 'tra', r.sure ? 'auto' : 'suy'); // Bắc Lũng: chuyển “5. Trả kết quả” xong = ✓ Xong
+    // (1.22.18) như Việt Yên: chuyển bước 5 cho chính tài khoản chuyên viên → 🤖 mở lại hồ sơ, Trả hồ sơ rồi mới ✓ Xong. Chuyển cho người KHÁC (bảng chỉ có
+    // người đó) → bước 5 là việc của người đó, TB này ✓ Xong như trước
+    const mine5 = n === 5 && accNorm(acc) === accNorm(S.opts.blCV);
+    if (n === 5 && !mine5) markStage(id, 'tra', r.sure ? 'auto' : 'suy');
+    if (mine5 && S.blSeen) delete S.blSeen[id];
     if (chainTbId() === id) setChainTb(null);
     cx.ok(r.sure ? `trang báo “${r.say.slice(0, 80)}”` : 'cửa sổ chọn người đã đóng, không có câu báo lỗi');
-    setEvt(`✓ TB ${esc(id)} – ${esc(whoOf(x))}: đã chuyển ${esc(F.who)}${n === 5 ? ' – <b>✓ Xong</b>' : n === 3 ? ' – <b>◐ Đã nhập nhưng chưa xong</b>' : ''}.`);
+    setEvt(`✓ TB ${esc(id)} – ${esc(whoOf(x))}: đã chuyển ${esc(F.who)}${n === 5 ? (mine5 ? ' – 🤖 mở lại hồ sơ để <b>Trả hồ sơ</b>' : ` (${esc(acc)} trả hồ sơ) – <b>✓ Xong</b>`) : n === 3 ? ' – <b>③ Bước 3 – Chờ lãnh đạo</b>' : ''}.`);
     return { ok: true, sure: !!r.sure };
   }
 
@@ -18023,15 +18770,30 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
   //   TB đã ký:  CHUACOGIAY_<mã xã>_<tờ>_<thửa>-TB_signed      (bản sao “(1)”, “_signed_signed” = alt: chỉ dùng khi thiếu bản chính)
   //   đơn + giấy tờ đã ký (một file mỗi hồ sơ, đặt theo THỬA ĐẦU): CHUACOGIAY_<mã xã>_<tờ>_<thửa>-don_signed (cả “ đon_signed”, “.don_signed”,
   //   “- đon_signed”, “_signed” không có -TB)
+  //   (1.22.24 – bạn 03/12: “CCCD, sửa tiện ích”) giấy tờ (CCCD) là file RIÊNG: CHUACOGIAY_<mã xã>_<tờ>_<thửa đầu>-GT_signed → dòng GIẤY TỜ
   function blFileInfo(name) {
     const n = norm(String(name || '').replace(/\.[a-z0-9]{2,5}$/i, ''));
-    const m = /^chua\s*co\s*giay[\s_-]*(\d{4,6})[\s_-]+(\d+)[\s_-]+(\d+)(?:[\s_.-]*(tb|don))?((?:[\s_-]*signed)*)[\s_-]*(\(\s*\d+\s*\))?$/.exec(n);
+    const m = /^chua\s*co\s*giay[\s_-]*(\d{4,6})[\s_-]+(\d+)[\s_-]+(\d+)(?:[\s_.-]*(tb|don|gt))?((?:[\s_-]*signed)*)[\s_-]*(\(\s*\d+\s*\))?$/.exec(n);
     if (!m) return null;
     const signs = (m[5].match(/signed/g) || []).length;
     if (!m[4] && !signs) return null; // không có -TB / -don / _signed: không rõ loại
     const to = idNorm(m[2]);
     const thua = idNorm(m[3]);
-    return { kind: m[4] === 'tb' ? 'bltb' : 'bldon', xa: m[1], to, thua, pairs: [to + '|' + thua], signed: signs > 0, alt: signs > 1 || !!m[6] };
+    return { kind: m[4] === 'tb' ? 'bltb' : m[4] === 'gt' ? 'blgt' : 'bldon', xa: m[1], to, thua, pairs: [to + '|' + thua], signed: signs > 0, alt: signs > 1 || !!m[6] };
+  }
+  // (1.22.14) “KH 2959.07498.41.101-41.102.DDK.pdf” / “….TBXN.pdf” (như Việt Yên) → { xa, kind: 'don' | 'tbxn' | '', pairs, to, thua }
+  const BL_KH_WHAT = { don: `file Đơn đăng ký (KH 2959.${BL_MA_XA}.….DDK.pdf)`, tbxn: `file Thông báo xác nhận (KH 2959.${BL_MA_XA}.….TBXN.pdf)` };
+  function blKhInfo(name) {
+    const m = /kh\s*2959\.(\d{4,6})\.([\d.\-]+)/i.exec(khNorm(String(name || '')));
+    if (!m) return null;
+    const ps = m[2]
+      .replace(/[.\-]+$/, '')
+      .split('-')
+      .map((a) => a.split('.').filter(Boolean));
+    const ok = ps.length && ps.every((a) => a.length === 2);
+    const pairs = ok ? uniq(ps.map(([to, th]) => idNorm(to) + '|' + idNorm(th))) : [];
+    const [to, thua] = pairs.length ? pairs[0].split('|') : ['', ''];
+    return { xa: m[1], kind: scanKindOf(name), pairs, to, thua };
   }
   // file bạn tự chọn cho dòng đó (tab Giấy tờ → Chọn file…, man – bản mới nhất) trước hết; rồi bản chính; bản sao (alt) chỉ khi không có bản chính
   const blMain = (list) => {
@@ -18050,9 +18812,10 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
     return c.slice().sort((a, b) => (b.at || 0) - (a.at || 0))[0];
   }
   // file ĐÃ KÝ SỐ của TB (bước 4) → { don, gt, tb: { 'tờ_thửa': mục }, missing: [...], dir: '' }.
-  // ĐƠN ĐĂNG KÝ và GIẤY TỜ cùng dùng file đơn của hồ sơ (video: hai bản giống nhau) – file đơn đặt theo thửa đầu (nhận cả thửa khác của TB nếu chỉ có 1)
+  // ĐƠN ĐĂNG KÝ và GIẤY TỜ cùng dùng file đơn của hồ sơ (video: hai bản giống nhau) – file đơn đặt theo thửa đầu (nhận cả thửa khác của TB nếu chỉ có 1).
+  // (1.22.24) có file -GT_signed của TB → GIẤY TỜ dùng file đó; TB đã từng có file GT (dấu blGt) mà giờ thiếu → chờ file, KHÔNG thay bằng đơn (thiếu thẻ CCCD)
   function blFilesSigned(x) {
-    const out = { don: null, gt: null, tb: {}, missing: [], dir: '' };
+    const out = { don: null, gt: null, tb: {}, tbxn: null, kh: [], missing: [], dir: '' };
     const ts = ((x && x.thua) || []).filter((t) => t && t.soTo && t.soThua);
     if (!ts.length) {
       out.missing.push('TB chưa có thửa nào (số tờ, số thửa) trong dữ liệu');
@@ -18060,6 +18823,21 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
     }
     const lab = (t) => `${t.soTo}_${t.soThua}`;
     const keys = ts.map(thuaKey);
+    // (1.22.14) TB đính file kiểu Việt Yên: một DDK + một TBXN cho cả TB (chọn như Việt Yên – đúng đủ bộ thửa; file bạn tự chọn trước hết)
+    if (blVy(x)) {
+      out.kh = blKhOf(x);
+      const pk = scanPick(keys, out.kh);
+      for (const k of ['don', 'tbxn']) {
+        const man = out.kh.filter((it) => it.man && it.kind === k).sort((a, b) => (b.at || 0) - (a.at || 0));
+        const cf = pk.conflict.filter((it) => it.kind === k);
+        const part = pk.partial.filter((it) => it.kind === k);
+        out[k] = man[0] || pk[k];
+        if (out[k]) continue;
+        if (cf.length) out.missing.push(`${BL_KH_WHAT[k]} – có ${cf.length} file KHÁC NHAU, bỏ bớt file sai ở tab Giấy tờ`);
+        else out.missing.push(BL_KH_WHAT[k] + (part.length ? ` – “${part[0].name}” chỉ có một phần thửa của TB` : ''));
+      }
+      return out;
+    }
     const q = S.scanQ.filter((it) => it.bl && it.signed);
     const one = (list, what) => {
       const l = blMain(list);
@@ -18079,7 +18857,15 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
     const donWhat = `file đơn đã ký số của TB (CHUACOGIAY_${BL_MA_XA}_${lab(ts[0])}-don_signed.pdf)`;
     if (!d0.length && dk.length > 1) out.missing.push(`có ${dk.length} file đơn đặt theo các thửa khác nhau của TB (${dk.map((k2) => k2.replace('|', '_')).join(', ')}) – để lại đúng một file`);
     else out.don = one(d0.length ? d0 : dons, donWhat);
-    out.gt = out.don;
+    const gts = q.filter((it) => it.kind === 'blgt' && keys.includes(it.pairs[0]));
+    const g0 = gts.filter((it) => it.pairs[0] === keys[0]);
+    const gk = uniq(gts.map((it) => it.pairs[0]));
+    const gtWhat = `file giấy tờ (CCCD) đã ký số của TB (CHUACOGIAY_${BL_MA_XA}_${lab(ts[0])}-GT_signed.pdf)`;
+    if (!gts.length) {
+      if (blSt(x).blGt) out.missing.push(gtWhat);
+      else out.gt = out.don;
+    } else if (!g0.length && gk.length > 1) out.missing.push(`có ${gk.length} file giấy tờ đặt theo các thửa khác nhau của TB (${gk.map((k2) => k2.replace('|', '_')).join(', ')}) – để lại đúng một file`);
+    else out.gt = one(g0.length ? g0 : gts, gtWhat);
     for (const t of ts) {
       const it = one(q.filter((y) => y.kind === 'bltb' && y.pairs[0] === thuaKey(t)), `file TB đã ký số của thửa ${lab(t)} (CHUACOGIAY_${BL_MA_XA}_${lab(t)}-TB_signed.pdf)`);
       if (it) out.tb[lab(t)] = it;
@@ -18112,6 +18898,26 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
         const path = String(f.__path || f.webkitRelativePath || '').replace(/\\/g, '/');
         const dir = path.split('/').slice(0, -1).join('/').replace(/^\/+/, '');
         const where = path.replace(/^\/+/, '') || f.name;
+        // (1.22.14) file KH 2959.07498.….DDK / .TBXN: theo bộ thửa trong tên; nằm trong thư mục “TB <số>” của TB khác thì không dùng (như Việt Yên)
+        const kh = blKhInfo(f.name);
+        if (kh) {
+          const mine = kh.pairs.length ? S.data.filter((x) => kh.pairs.every((k) => blKeys(x).includes(k))) : [];
+          const dm = dir
+            .split('/')
+            .map((d) => /^\s*tb\s*0*(\d+)\b/i.exec(d))
+            .filter(Boolean)
+            .pop();
+          const dTb = dm && S.data.some((x) => String(x.tb) === dm[1]) ? dm[1] : '';
+          if (idNorm(kh.xa) !== idNorm(BL_MA_XA)) bad.push(`${where} – mã xã ${kh.xa} không phải Xã Bắc Lũng (${BL_MA_XA})`);
+          else if (!kh.pairs.length) bad.push(`${where} – không đọc được số tờ.thửa trong tên file`);
+          else if (!mine.length && !kh.pairs.some((k) => keysAll.has(k))) notMine++;
+          else if (!mine.length) bad.push(`${where} – tên file có cả thửa không thuộc cùng một TB`);
+          else if (!kh.kind) bad.push(`${where} – tên file không có DDK / TBXN`);
+          else if (dTb && !mine.some((x) => String(x.tb) === dTb)) bad.push(`${where} – nằm trong thư mục TB ${dTb} mà thửa trong tên là của TB ${mine.map((x) => x.tb).join(', ')}`);
+          else if (f.size > 80 * 1024 * 1024) bad.push(`${where} – file quá lớn (${Math.round(f.size / 1048576)} MB)`);
+          else cand.push({ f, p: { ...kh, kh: 1, signed: false, alt: false }, dir });
+          continue;
+        }
         const p = blFileInfo(f.name);
         if (!p) {
           if (SHORT83.test(f.name)) bad.push(`${where} – Windows chỉ đưa tên rút gọn “${f.name}” vì ${LONG_PATH}`);
@@ -18136,6 +18942,9 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
         }
         cand.push({ f, p, dir });
       }
+      // (1.22.24) TB có file GT riêng → ghi dấu blGt TRƯỚC khi file vào hàng chờ (🤖 tab khác không kịp lấy đơn thay)
+      const gtK = new Set(cand.filter((a) => a.p.kind === 'blgt').map((a) => a.p.pairs[0]));
+      if (gtK.size) for (const x of S.data) if (!blSt(x).blGt && !blSt(x).bl4gt && blKeys(x).some((k) => gtK.has(k))) await setMark(x.tb, 'blGt', 1);
       const q0 = await loadScanQ();
       const mainKeys = new Set([...q0.filter((it) => it.bl && it.signed && !it.alt), ...cand.filter((a) => !a.p.alt).map((a) => a.p)].map((it) => it.kind + '|' + it.pairs[0]));
       const good = cand.filter((a) => {
@@ -18181,7 +18990,7 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
               q = q.filter((y) => !old.includes(y));
               replaced++;
             }
-            q.push({ id, name: a.f.name, size: a.f.size, type: a.f.type || 'application/pdf', kind: a.p.kind, pairs: a.p.pairs, at: Date.now(), bl: 1, signed: a.p.signed ? 1 : 0, alt: a.p.alt ? 1 : 0, to: a.p.to, thua: a.p.thua, dir: a.dir });
+            q.push({ id, name: a.f.name, size: a.f.size, type: a.f.type || 'application/pdf', kind: a.p.kind, pairs: a.p.pairs, at: Date.now(), bl: 1, signed: a.p.signed ? 1 : 0, alt: a.p.alt ? 1 : 0, ...(a.p.kh ? { kh: 1 } : {}), to: a.p.to, thua: a.p.thua, dir: a.dir });
             added++;
           }
           return q;
@@ -18196,6 +19005,7 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
     // TB đã đủ file: bước 1 (file TB đã ký của thửa đầu – TB chưa tiếp nhận), bước 4 (file đơn + file TB đã ký của mọi thửa)
     const recv = S.data.filter((x) => !blSoOf(x) && !blSt(x).tn);
     const ok1 = recv.filter((x) => {
+      if (blVy(x)) return true; // (1.22.14) bước 1 không cần file
       try {
         return !!blFileTB(x, (x.thua || [])[0]);
       } catch (e) {
@@ -18203,6 +19013,8 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
       }
     }).length;
     const lack4 = S.data.filter((x) => !blSt(x).tra && !blSt(x).xong && blFilesSigned(x).missing.length).map((x) => String(x.tb));
+    const vyN = S.data.filter(blVy);
+    const ca2 = vyN.filter((x) => blKhOf(x).length && blKeys(x).some((k) => blQIdx().old.has(k))).map((x) => String(x.tb));
     const n4 = S.data.filter((x) => !blSt(x).tra && !blSt(x).xong).length;
     setResult(
       '<div class="sum">Hàng chờ file – Xã Bắc Lũng</div>' +
@@ -18218,8 +19030,10 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
           .map((b) => `<div class="ln bad">&nbsp;&nbsp;• ${esc(b)}</div>`)
           .join('') +
         (bad.length > 30 ? `<div class="ln bad">&nbsp;&nbsp;• … và ${bad.length - 30} file nữa</div>` : '') +
-        `<div class="ln muted">• Bước 1: ${ok1}/${recv.length} TB chưa tiếp nhận có file TB đã ký của thửa đầu</div>` +
-        `<div class="ln muted">• Bước 4: ${n4 - lack4.length}/${n4} TB chưa xong đủ file đã ký số (đơn + TB của mọi thửa)${
+        (vyN.length ? `<div class="ln muted">• ${vyN.length} TB đính file như Việt Yên (file KH….DDK / .TBXN): bước 1 không tải file, bước 4 chỉ tải DDK + TBXN vào Lưu kho</div>` : '') +
+        (ca2.length ? `<div class="ln muted">• TB ${esc(ca2.slice(0, 25).join(', '))}${ca2.length > 25 ? '…' : ''} có cả file KH… và file CHUACOGIAY… – dùng file KH…</div>` : '') +
+        `<div class="ln muted">• Bước 1: ${ok1}/${recv.length} TB chưa tiếp nhận làm được (có file TB đã ký của thửa đầu${vyN.length ? ', hoặc không cần file' : ''})</div>` +
+        `<div class="ln muted">• Bước 4: ${n4 - lack4.length}/${n4} TB chưa xong đủ file (${vyN.length ? 'DDK + TBXN; đợt CHUACOGIAY…: ' : ''}đơn + TB đã ký của mọi thửa, GT nếu là file riêng)${
           lack4.length ? ` – còn thiếu: TB ${esc(lack4.slice(0, 25).join(', '))}${lack4.length > 25 ? '…' : ''}` : ''
         }</div>` +
         `<div class="ln muted">• Hàng chờ có ${S.scanQ.length} file – xem ở tab <b>Giấy tờ</b></div>`
@@ -18227,7 +19041,7 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
   }
   // thẻ hàng chờ (tab Giấy tờ) ở Bắc Lũng: nhóm theo TB (số tờ_thửa của file); ✍ = đã ký số
   function blScanQHtml() {
-    if (!S.scanQ.length) return '<div class="muted">Hàng chờ trống – thả thư mục file đã ký số Xã Bắc Lũng vào bảng điền (hoặc bấm “Chọn thư mục…”).</div>';
+    if (!S.scanQ.length) return '<div class="muted">Hàng chờ trống – thả thư mục file Xã Bắc Lũng (KH….DDK / .TBXN, hoặc CHUACOGIAY… đã ký số) vào bảng điền, hoặc bấm “Chọn thư mục…”.</div>';
     const g = new Map();
     for (const it of S.scanQ) {
       const ids = uniq(S.data.filter((x) => (x.thua || []).some((t) => t && t.soTo && t.soThua && thuaKey(t) === it.pairs[0])).map((x) => String(x.tb))).sort((a, b) => Number(a) - Number(b));
@@ -18235,7 +19049,7 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
       if (!g.has(key)) g.set(key, []);
       g.get(key).push(it);
     }
-    const ORD = { bldon: 0, bltb: 1 };
+    const ORD = { bldon: 0, blgt: 1, bltb: 2, don: 0, tbxn: 1 };
     return [...g.entries()]
       .sort(([a], [b]) => (a ? 0 : 1) - (b ? 0 : 1) || Number(a.split(',')[0] || 0) - Number(b.split(',')[0] || 0))
       .map(
@@ -18246,7 +19060,7 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
             .sort((a, b) => (ORD[a.kind] || 0) - (ORD[b.kind] || 0) || (a.alt || 0) - (b.alt || 0) || (a.name < b.name ? -1 : 1))
             .map(
               (x) =>
-                `<span class="chip" title="${esc(x.name)}">${esc(`${x.kind === 'bldon' ? 'ĐƠN' : 'TB'} ${x.to}_${x.thua}${x.man ? ' (bạn chọn)' : x.alt ? ' (bản sao)' : ''}`)}${x.signed ? ' ✍' : ''}<button class="x" data-scanrm="${esc(
+                `<span class="chip" title="${esc(x.name)}">${esc(`${x.kh ? (x.kind === 'don' ? 'DDK' : 'TBXN') : `${x.kind === 'bldon' ? 'ĐƠN' : x.kind === 'blgt' ? 'GT' : 'TB'} ${x.to}_${x.thua}`}${x.man ? ' (bạn chọn)' : x.alt ? ' (bản sao)' : ''}`)}${x.signed ? ' ✍' : ''}<button class="x" data-scanrm="${esc(
                   x.id
                 )}" title="Bỏ file này khỏi hàng chờ (file gốc trên máy vẫn còn)">✕</button></span>`
             )
@@ -18260,14 +19074,15 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
     return `
       <div class="card">
         <div class="ct">📎 Đính file – Xã Bắc Lũng</div>
-        <div class="hint">Khác Việt Yên (Việt Yên đính ở Lưu kho hồ sơ quét), Bắc Lũng đính file ở <b>2 chỗ</b>:<br>
+        <div class="hint"><b>Đợt có file KH 2959.${BL_MA_XA}.….DDK / .TBXN.pdf</b> – đính như Việt Yên: bước 1 không tải file; bước 4 chỉ tải <b>DDK</b> và <b>TBXN</b> vào Lưu kho hồ sơ quét.<br>
+        <b>Đợt có file CHUACOGIAY…_signed.pdf</b> – cách cũ, đính ở <b>2 chỗ</b>:<br>
         • <b>Bước 1 – Tiếp nhận hồ sơ:</b> dòng “${esc(BL_C.GIAY_TO)}” ← file <b>TB đã ký của thửa đầu</b>, tích “Giấy tờ gửi về một cửa”.<br>
-        • <b>Bước 4 – Giấy tờ đính kèm:</b> dòng <b>ĐƠN ĐĂNG KÝ</b> và <b>GIẤY TỜ</b> ← file <b>đơn</b> của hồ sơ; mỗi thửa dòng <b>THÔNG BÁO THỬA tờ_thửa</b> ← TB đã ký của thửa đó; tích một cửa, Cập nhật. Rồi <b>Lưu kho hồ sơ quét</b>: Chọn tập tin đúng các dòng đó, Loại: Đơn đăng ký / Giấy tờ hồ sơ / Thông báo xác nhận kết quả đăng ký.</div>
+        • <b>Bước 4 – Giấy tờ đính kèm:</b> dòng <b>ĐƠN ĐĂNG KÝ</b> và <b>GIẤY TỜ</b> ← file <b>đơn</b> của hồ sơ (có file <b>-GT_signed</b> riêng thì GIẤY TỜ ← file đó); mỗi thửa dòng <b>THÔNG BÁO THỬA tờ_thửa</b> ← TB đã ký của thửa đó; tích một cửa, Cập nhật. Rồi <b>Lưu kho hồ sơ quét</b>: Chọn tập tin đúng các dòng đó, Loại: Đơn đăng ký / Giấy tờ hồ sơ / Thông báo xác nhận kết quả đăng ký.</div>
         <input type="file" id="scanFile" accept=".pdf,application/pdf" multiple style="display:none">
         <input type="file" id="scanDir" webkitdirectory multiple style="display:none">
         <input type="file" id="blManFile" accept=".pdf,application/pdf" style="display:none">
         <div class="row"><button class="btn pri" id="scanDirPick" title="Chọn thư mục TB đã ký hoặc thư mục Scan đơn – tiện ích chỉ lấy file đã ký của các TB đã nạp">Chọn thư mục…</button><button class="btn" id="scanPick" title="Chọn từng file PDF đã ký">Thêm file…</button><button class="btn" id="scanClear">Xóa hàng chờ</button></div>
-        <div class="hint">Kéo thả cả thư mục vào bảng điền cũng được. Tiện ích nhận file theo số tờ_thửa trong tên (…_&lt;tờ&gt;_&lt;thửa&gt;-TB_signed.pdf, …-don_signed.pdf); tên lệch mẫu thì bấm <b>Chọn file…</b> ở đúng dòng bên dưới.</div>
+        <div class="hint">Kéo thả cả thư mục vào bảng điền cũng được. Tiện ích nhận file theo số tờ, thửa trong tên (KH 2959.07498.&lt;tờ&gt;.&lt;thửa&gt;-….DDK / .TBXN.pdf; …_&lt;tờ&gt;_&lt;thửa&gt;-TB_signed.pdf, …-don_signed.pdf, …-GT_signed.pdf); tên lệch mẫu thì bấm <b>Chọn file…</b> ở đúng dòng bên dưới.</div>
       </div>
       <div id="blGtBox">${blGtBoxHtml(tb)}</div>`;
   }
@@ -18300,6 +19115,13 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
     if (s.tra || s.xong) return { tb: id, ok: true, html: ' <span class="ok">✓ Xong – không cần file nữa</span>' };
     const ts = ((x && x.thua) || []).filter((t) => t && t.soTo && t.soThua);
     if (!ts.length) return { tb: id, ok: false, html: ' <span class="bad">✗ dữ liệu chưa có thửa</span>' };
+    if (blVy(x)) {
+      // (1.22.14) chỉ cần DDK + TBXN ở bước 4
+      if (s.bl4lk) return { tb: id, ok: true, html: ' <span class="ok">✓ bước 4 đã đính</span>' };
+      const fv = blFilesSigned(x);
+      const l = [!fv.don && 'DDK', !fv.tbxn && 'TBXN'].filter(Boolean);
+      return l.length ? { tb: id, ok: false, html: ` <span class="bad">✗ thiếu: ${l.join(', ')}</span>` } : { tb: id, ok: true, html: ' <span class="ok">✓ đủ file (DDK + TBXN)</span>' };
+    }
     const lack = [];
     if (!blSoOf(x) && !s.tn) {
       let f = null;
@@ -18311,6 +19133,7 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
     if (!s.bl4gt) {
       const fs = blFilesSigned(x);
       if (!fs.don) lack.push('ĐƠN');
+      if (!fs.gt && (fs.don || s.blGt)) lack.push('GT');
       ts.forEach((t) => !fs.tb[`${t.soTo}_${t.soThua}`] && lack.push(`TB ${t.soTo}_${t.soThua}`));
     }
     const ul = uniq(lack);
@@ -18333,6 +19156,17 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
       done
         ? `<td class="dn">✓ ${esc(done)}</td><td></td>`
         : `<td>${it ? `<span class="fn" title="${esc(it.name)}">${esc(it.name)}</span>${it.man ? ' <span class="muted">(bạn chọn)</span>' : ''}` : '<span class="no">✗ chưa có file</span>'}${extra || ''}</td><td>${pick(slot)}</td>`;
+    if (blVy(x)) {
+      const fv = blFilesSigned(x);
+      const dv = s.tra || s.xong ? 'TB đã xong' : s.bl4lk ? 'đã đính lên VBDLIS' : '';
+      const rv = [
+        '<tr><td class="bb">Bước 1</td><td class="rw">–</td><td class="muted">không thêm giấy tờ, không tải file</td><td></td></tr>',
+        `<tr><td class="bb">Bước 4</td><td class="rw">Lưu kho: ${esc(SCAN_KIND.don)}</td>${cell(fv.don, 'khdon', dv)}</tr>`,
+        `<tr><td class="bb">Bước 4</td><td class="rw">Lưu kho: ${esc(SCAN_KIND.tbxn)}</td>${cell(fv.tbxn, 'khtbxn', dv)}</tr>`,
+      ];
+      const mv = !dv && fv.missing.length ? `<div class="hint bad">thiếu ${esc(fv.missing.join('; '))}</div>` : '';
+      return `<div class="card">${head}<div class="hint">Đính file như Việt Yên (file KH….DDK / .TBXN).</div><table class="blf">${rv.join('')}</table>${mv}</div>`;
+    }
     let f1 = null;
     let e1 = '';
     try {
@@ -18346,13 +19180,13 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
     const rows = [
       `<tr><td class="bb">Bước 1</td><td class="rw">${esc(BL_C.GIAY_TO)}</td>${cell(f1, 'tb:' + thuaKey(ts[0]), done1, e1 ? `<div class="no">${esc(e1)}</div>` : '')}</tr>`,
       `<tr><td class="bb">Bước 4</td><td class="rw">ĐƠN ĐĂNG KÝ</td>${cell(fs.don, 'don', done4)}</tr>`,
-      `<tr><td class="bb">Bước 4</td><td class="rw">GIẤY TỜ</td>${done4 ? `<td class="dn">✓ ${esc(done4)}</td><td></td>` : '<td class="muted">cùng file với ĐƠN ĐĂNG KÝ</td><td></td>'}</tr>`,
+      `<tr><td class="bb">Bước 4</td><td class="rw">GIẤY TỜ</td>${done4 ? `<td class="dn">✓ ${esc(done4)}</td><td></td>` : fs.don && fs.gt === fs.don ? `<td class="muted">cùng file với ĐƠN ĐĂNG KÝ</td><td>${pick('gt')}</td>` : cell(fs.gt, 'gt', '')}</tr>`,
       ...ts.map((t) => `<tr><td class="bb">Bước 4</td><td class="rw">THÔNG BÁO THỬA ${esc(lab(t))}</td>${cell(fs.tb[lab(t)] || null, 'tb:' + thuaKey(t), done4)}</tr>`),
     ];
     const miss = !done4 && fs.missing.length ? `<div class="hint bad">${esc(fs.missing.join('; '))}</div>` : '';
     return `<div class="card">${head}<table class="blf">${rows.join('')}</table>${miss}</div>`;
   }
-  // bạn chọn file cho một dòng (slot 'don' = đơn của hồ sơ – theo thửa đầu; 'tb:<tờ|thửa>' = TB đã ký của thửa đó) → hàng chờ, đánh dấu man (dùng trước file tự nhận)
+  // bạn chọn file cho một dòng (slot 'don' = đơn của hồ sơ, 'gt' = giấy tờ CCCD riêng – theo thửa đầu; 'tb:<tờ|thửa>' = TB đã ký của thửa đó) → hàng chờ, đánh dấu man (dùng trước file tự nhận)
   async function blManualFile(p, f) {
     if (S.running) return setStatus('Đang 🤖 – tắt 🤖 (hoặc chờ lượt chạy xong) rồi chọn file.', true);
     if (S.busy) return setStatus('Đang bận – chờ xong đã rồi chọn file.', true);
@@ -18361,12 +19195,14 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
     if (!/\.pdf$/i.test(f.name) && f.type !== 'application/pdf') return setStatus('Chỉ nhận file PDF.', true);
     if (f.size > 80 * 1024 * 1024) return setStatus(`File quá lớn (${Math.round(f.size / 1048576)} MB).`, true);
     const ts = ((x && x.thua) || []).filter((t) => t && t.soTo && t.soThua);
-    const isDon = p.slot === 'don';
+    const vy = p.slot === 'khdon' ? 'don' : p.slot === 'khtbxn' ? 'tbxn' : ''; // (1.22.14) dòng DDK / TBXN của TB đính kiểu Việt Yên
+    const isGt = p.slot === 'gt'; // (1.22.24)
+    const isDon = p.slot === 'don' || isGt || !!vy;
     const key = isDon ? (ts[0] ? thuaKey(ts[0]) : '') : String(p.slot || '').replace(/^tb:/, '');
     if (!key || !ts.some((t) => thuaKey(t) === key)) return setStatus('Dòng này không khớp thửa nào của TB – chưa gán file.', true);
-    const kind = isDon ? 'bldon' : 'bltb';
+    const kind = vy || (isGt ? 'blgt' : isDon ? 'bldon' : 'bltb');
     const [to, thua] = key.split('|');
-    const where = isDon ? 'ĐƠN ĐĂNG KÝ + GIẤY TỜ' : `THÔNG BÁO THỬA ${to}_${thua}${key === thuaKey(ts[0]) ? ' (và dòng “' + BL_C.GIAY_TO + '” ở bước 1)' : ''}`;
+    const where = vy ? `Lưu kho: ${SCAN_KIND[vy]}` : isGt ? 'GIẤY TỜ' : isDon ? 'ĐƠN ĐĂNG KÝ (và GIẤY TỜ khi không có file GT riêng)' : `THÔNG BÁO THỬA ${to}_${thua}${key === thuaKey(ts[0]) ? ' (và dòng “' + BL_C.GIAY_TO + '” ở bước 1)' : ''}`;
     S.busy = true;
     try {
       setStatus(`Đang đưa file “${f.name}” vào hàng chờ…`);
@@ -18377,7 +19213,7 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
         const old = q.filter((y) => y.bl && y.man && y.kind === kind && y.pairs && y.pairs[0] === key);
         drop.push(...old.map((y) => y.id));
         q = q.filter((y) => !old.includes(y));
-        q.push({ id, name: f.name, size: f.size, type: f.type || 'application/pdf', kind, pairs: [key], at: Date.now(), bl: 1, signed: 1, alt: 0, man: 1, to, thua, dir: '' });
+        q.push({ id, name: f.name, size: f.size, type: f.type || 'application/pdf', kind, pairs: vy ? uniq(ts.map(thuaKey)) : [key], at: Date.now(), bl: 1, signed: vy ? 0 : 1, alt: 0, man: 1, ...(vy ? { kh: 1 } : {}), to, thua, dir: '' });
         return q;
       });
       if (drop.length) await store.remove(drop.map((d) => SCANF + d));
@@ -18395,7 +19231,7 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
       AUTO() ? '' : ' Bấm 🤖 để bật chạy liên tục.'
     }</div>`;
   const blScanHint = () =>
-    `<div class="hint">Thả <b>cả thư mục</b> file đã ký số vào bảng điền (hoặc bấm <b>Chọn thư mục…</b>): thư mục TB đã ký và thư mục “Scan đơn…” – tiện ích chỉ lấy file của các TB đã nạp. Bước 1 dùng file TB đã ký của thửa đầu <i>CHUACOGIAY_${BL_MA_XA}_&lt;tờ&gt;_&lt;thửa&gt;-TB_signed.pdf</i>. Bước 4: dòng ĐƠN ĐĂNG KÝ và GIẤY TỜ dùng file đơn đặt theo thửa đầu <i>…_&lt;tờ&gt;_&lt;thửa&gt;-don_signed.pdf</i>, mỗi dòng THÔNG BÁO THỬA dùng <i>…-TB_signed.pdf</i> của thửa đó. Bản sao “(1)”, “_signed_signed” chỉ dùng khi thiếu bản chính. TB thiếu file → 🤖 để TB đó chờ, làm TB khác; thả file vào là làm lại. ✍ = đã ký số.</div>`;
+    `<div class="hint">Đợt có file <i>KH 2959.${BL_MA_XA}.&lt;tờ&gt;.&lt;thửa&gt;-….DDK.pdf / .TBXN.pdf</i>: thả thư mục TB vào bảng điền – bước 1 không tải file, bước 4 chỉ tải DDK + TBXN vào Lưu kho. Đợt CHUACOGIAY…: thả <b>cả thư mục</b> file đã ký số vào bảng điền (hoặc bấm <b>Chọn thư mục…</b>): thư mục TB đã ký và thư mục “Scan đơn…” – tiện ích chỉ lấy file của các TB đã nạp. Bước 1 dùng file TB đã ký của thửa đầu <i>CHUACOGIAY_${BL_MA_XA}_&lt;tờ&gt;_&lt;thửa&gt;-TB_signed.pdf</i>. Bước 4: dòng ĐƠN ĐĂNG KÝ và GIẤY TỜ dùng file đơn đặt theo thửa đầu <i>…_&lt;tờ&gt;_&lt;thửa&gt;-don_signed.pdf</i> (có file giấy tờ riêng <i>…-GT_signed.pdf</i> thì dòng GIẤY TỜ dùng file đó), mỗi dòng THÔNG BÁO THỬA dùng <i>…-TB_signed.pdf</i> của thửa đó. Bản sao “(1)”, “_signed_signed” chỉ dùng khi thiếu bản chính. TB thiếu file → 🤖 để TB đó chờ, làm TB khác; thả file vào là làm lại. ✍ = đã ký số.</div>`;
 
   // ----- Kit K truyền cho 3 tệp bl-buoc*.js: các hàm panel.js (cùng tên) + K.bl (riêng Bắc Lũng) -----
   let blK = null;
@@ -18421,14 +19257,43 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
         soOf: blSoOf,
         tbOfSo: blTbOfSo,
         readSo: blReadSo,
+        // (1.22.37) đơn nhập lại xong mà Quy trình trên trang là bước 4 → đặt TB sang bước 4 (giữ “TB đang làm”)
+        sangB4: (x) => {
+          const r = blTheoTrang(x, 4);
+          setChainTb(x.tb);
+          return r;
+        },
+        // (1.22.38 – bạn 03/12) pháp lý bước 4 báo “Không tìm thấy dữ liệu biến động” / “không có thời hạn sử dụng” → TB về Bước 2 để nhập lại đơn như
+        // bạn đổi tay (blDat 2), đánh dấu bl2ve { at, k, th } (mỗi hồ sơ một lần). Giữ dấu giấy tờ đã đính (đơn nhập lại không đụng tới giấy tờ)
+        veB2: (x, info) => {
+          const id = String(x.tb);
+          const s0 = blSt(x);
+          const giu = {};
+          for (const k of ['bl4gt', 'bl4ky', 'bl4xoa']) if (s0[k] != null) giu[k] = s0[k];
+          blDat(x, 2, 'suy');
+          S.stage[id] = { ...(S.stage[id] || {}), ...giu, bl2ve: { at: Date.now(), ...(info || {}) } };
+          saveStage(id);
+          setChainTb(x.tb);
+          log0(`↩ TB ${id}: pháp lý báo đơn chưa đủ – về Bước 2, nhập lại đơn như bước 2 rồi làm tiếp bước 4`);
+          return true;
+        },
+        soHere: blSoHere, // (1.22.27) số của hồ sơ đang mở, đọc chắc (như trước khi Chuyển tiếp)
         captureSo: blCaptureSo,
-        thon: blThon,
+        thon: blThonTen, // (1.22.18) đúng chữ của danh mục trang
+        canThon: blCanThon, // (1.22.18) danh mục Tổ dân phố của trang có thôn của TB chưa
+        taiThon: blTaiThon, // (1.22.24)
         openDossier: blOpenDossier,
         forward: blForward,
         wait: (msg) => {
           const e = new Error(String(msg || 'thiếu file'));
           e.blWait = true;
           return e;
+        },
+        // (1.22.14) TB đính file kiểu Việt Yên? – ghi dấu blKh (file đính xong rời hàng chờ vẫn biết)
+        kieuVy: (x) => {
+          const v = blVy(x);
+          if (v && !blSt(x).blKh) setMark(x.tb, 'blKh', 1);
+          return v;
         },
         fileTB: blFileTB,
         filesSigned: blFilesSigned,
@@ -18839,7 +19704,52 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
     if (!isAlive()) throw new Error(DEAD_MSG);
     if (!host.isConnected || host.style.display === 'none' || S.stopReq) throw Object.assign(new Error('Đã dừng theo yêu cầu'), { hard: 1 });
   };
-  // trang đang hiện hộp / cần xác nhận “không phải người máy” → không tự bấm: chờ bạn (≤ 10 phút)
+  // (1.22.15 – bạn 02/12: “cho nó đọc liên tục … popup đồng ý mà nó lại không đồng ý”) hộp của trang lúc quét → tự trả lời như 🤖 “đồng ý hết”:
+  // hộp chỉ báo (một nút Đồng ý / Đóng / OK) → bấm nút đó; hộp hỏi có đúng một nút “Đồng ý” → bấm. Hộp hỏi LƯU / cập nhật / chuyển bước… (quét chỉ đọc) →
+  // bấm Không / Bỏ qua / Đóng / Hủy. KHÔNG bấm gì: xác thực / đăng nhập / xóa / hủy hồ sơ (như AGREE_NO của filler) → chờ bạn. sau = true: cả hộp kiểu khác (.modal chỉ có nút)
+  const Q4_KHONG = /xac thuc|nguoi may|captcha|dang nhap|mat khau|bao mat|cap quyen|\bxoa\b|huy bo|huy ho so|huy don|huy dang ky|thu hoi|dang xuat/;
+  const Q4_GHI = /\b(luu|cap nhat|hoan tat|hoan thanh|chuyen (tiep|buoc|ho so|xu ly)|ky so|duyet|tra ho so|ket iso|thuc thi|thuc hien|ket thuc|tiep nhan|them|tao)\b/;
+  // hỏi ghi gì đó (lưu, cập nhật, chuyển…) không: “chưa lưu, vẫn đóng?” = bỏ, không ghi → không tính
+  const q4Ghi = (t) => {
+    const u = t.replace(/chua (duoc )?luu( lai)?/g, '');
+    return Q4_GHI.test(u) || (u !== t && !/\b(dong|thoat|roi)\b/.test(u));
+  };
+  const q4Nut = (pd) => pd.buttons.filter((b) => btnText(b) && !pd.buttons.some((o) => o !== b && b.contains(o)));
+  const q4Bao = (pd) => {
+    const l = pd ? q4Nut(pd) : [];
+    return l.length === 1 && /^(dong y|dong|ok|thoat|da hieu)$/.test(btnText(l[0])) && !captchaText(pd.text) && !Q4_KHONG.test(norm(pd.text)) ? l[0] : null;
+  };
+  let q4HopN = 0; // số hộp đã gặp (q4Wait)
+  async function q4Hop(sau) {
+    const c = captchaState();
+    if ((c && !c.solved) || Date.now() - USER.at < 1500) return false; // bạn đang bấm / gõ → nhường
+    const pd = pageDialog();
+    if (!pd && !sau) return false;
+    const b = q4Bao(pd);
+    if (b) {
+      log0(`📋 trang báo “${dlgShow(pd)}” – bấm “${String(b.value || b.textContent || '').trim()}”, quét tiếp`);
+      clickPage(b);
+      return true;
+    }
+    if (pd) {
+      const t = norm(`${pd.title || ''} ${dlgBody(pd)}`);
+      if (Q4_KHONG.test(t) || captchaText(pd.text)) return false;
+      const l = q4Nut(pd);
+      const ghi = q4Ghi(t);
+      const co = ghi ? ['khong', 'bo qua', 'de sau', 'dong', 'huy'].map((w) => l.filter((x) => btnText(x) === w)).find((x) => x.length) || [] : l.filter((x) => btnText(x) === 'dong y');
+      if (co.length !== 1) return false;
+      log0(`📋 trang hỏi “${dlgShow(pd)}” – bấm “${String(co[0].value || co[0].textContent || '').trim()}”${ghi ? ' (quét không ghi gì)' : ' (đồng ý hết)'}, quét tiếp`);
+      clickPage(co[0]);
+      return true;
+    }
+    // hộp kiểu khác (.modal chỉ có nút): đọc chữ trước, rồi để filler bấm đúng nút “Đồng ý”
+    const chu = (await act('dialogState')).map((x) => realDlgIdx(x).map((i) => `${(x.titles || [])[i] || ''} ${(x.texts || [])[i] || ''}`).join(' ')).join(' ').trim();
+    if (!chu || Q4_KHONG.test(norm(chu)) || q4Ghi(norm(chu))) return false;
+    const ag = (await act('answerDialog', { rules: [], learned: [], agreeAll: true })).find((x) => x.ok);
+    if (ag) log0(`📋 trang hỏi “${ag.title}” – bấm “${ag.btn}” (đồng ý hết), quét tiếp`);
+    return !!ag;
+  }
+  // trang đang hiện hộp → tự trả lời (q4Hop); hộp không tự bấm được / cần xác nhận “không phải người máy” → chờ bạn, bạn trả lời xong là quét tiếp (không hết giờ)
   async function q4Wait() {
     const need = () => {
       const c = captchaState();
@@ -18847,15 +19757,24 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
     };
     q4Stop();
     if (!need()) return;
-    needYou('📋 Quét bước 4 + 2: trang đang hỏi – bạn trả lời');
     const t0 = Date.now();
-    while (need()) {
+    let bao = false;
+    q4HopN++;
+    for (let lan = 0; need(); ) {
       q4Stop();
-      setStatus('⏸ Trang đang hỏi / báo – bạn trả lời, tiện ích quét tiếp', true);
-      if (Date.now() - t0 > 600000) throw Object.assign(new Error('chờ bạn trả lời hộp của trang quá 10 phút – bấm “Quét tiếp” để làm tiếp'), { hard: 1 });
-      await q4Tick(1000);
+      if (lan < 30 && (await q4Hop())) {
+        lan++; // (cùng một hộp cứ hiện lại → sau 30 lần thì gọi bạn)
+        await q4Until(() => !need(), 3000, () => !S.stopReq && isAlive());
+        continue;
+      }
+      if (!bao && Date.now() - t0 > 4000) {
+        bao = true;
+        needYou('📋 Quét bước 4 + 2: trang đang hỏi – bạn trả lời');
+      }
+      if (bao) setStatus('⏸ Trang đang hỏi / báo – bạn trả lời, tiện ích quét tiếp', true);
+      await q4Tick(700);
     }
-    stopNeed();
+    if (bao) stopNeed();
   }
   // cửa sổ đơn ghi “Không tìm thấy đơn đăng ký nào”
   const q4Rong = () => {
@@ -18872,7 +19791,12 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
   const q4Open = () => !!qtModal() || shownModals().some((m) => DON_MODAL.test(titleOf(m)));
   // đóng Nhập đơn đăng ký / Quy trình (nút Đóng – không lưu)
   async function q4Close() {
-    for (let i = 0; i < 6 && q4Open(); i++) {
+    for (let i = 0; i < 8 && q4Open(); i++) {
+      if (!S.stopReq) {
+        await q4Wait(); // (1.22.15) hộp đè lên cửa sổ → trả lời trước
+        if (i > 1) await q4Hop(true);
+        if (!q4Open()) break;
+      }
       const n = shownModals().length;
       await act('closeTop', { win: Q4_WIN, any: true });
       await q4Until(() => shownModals().length < n, 4000, () => true);
@@ -18908,13 +19832,20 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
     say('mở Quy trình xử lý');
     clickPage(b);
     await q4Until(() => (qtModal() && qtRows(qtModal()).length) || pageDialog(), 25000, alive);
-    // hộp BÁO của trang (đúng một nút, vd. “Hồ sơ không thuộc bạn xử lý”) → đóng hộp, ghi lý do, sang hồ sơ khác; hộp hỏi (≥ 2 nút) / xác thực → chờ bạn
-    const pd = pageDialog();
-    if (pd && pd.buttons.length === 1 && !captchaText(pd.text) && /^(dong y|dong|ok|thoat|da hieu)$/.test(btnText(pd.buttons[0]))) {
-      const t = dlgShow(pd);
-      clickPage(pd.buttons[0]);
-      await q4Until(() => !pageDialog(), 4000, alive);
-      throw new Error(`trang báo “${t}”`);
+    // hộp BÁO của trang (đúng một nút, vd. “Hồ sơ không thuộc bạn xử lý”) → bấm; Quy trình vẫn mở thì đọc tiếp, không thì ghi lý do, sang hồ sơ khác; hộp khác → q4Wait
+    if (q4Bao(pageDialog())) {
+      const chuHop = () => {
+        const p = pageDialog();
+        const c = p && p.box.querySelector('.jconfirm-content, .bootbox-body, .modal-body, .swal2-html-container, .swal2-content');
+        return String((c && c.textContent) || '').replace(/\s+/g, ' ').trim();
+      };
+      await q4Until(() => !pageDialog() || chuHop(), 1500, alive); // hộp vừa hiện chưa kịp có chữ
+      const t = chuHop().slice(0, 120) || 'Thông báo (hộp không có chữ)';
+      await q4Wait();
+      if (!(await q4Until(() => (qtModal() && qtRows(qtModal()).length) || pageDialog(), 5000, alive))) {
+        q4Stop();
+        throw new Error(`trang báo “${t}”`);
+      }
     }
     await q4Wait();
     if (!qtModal()) throw new Error('bấm “Xử lý hồ sơ” mà không hiện Quy trình xử lý');
@@ -18924,7 +19855,8 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
     say('mở Nhập đăng ký, đọc chủ và thửa');
     clickPage(link);
     // trang điền Mã đơn rồi mới nạp cây: chờ Mã đơn đúng số + có thửa + đứng yên (giống hệt hồ sơ trước → chờ lâu hơn: có thể là cây cũ)
-    const t0 = Date.now();
+    let t0 = Date.now();
+    let hopMo = false;
     let sig = '';
     let at = 0;
     let okAt = 0; // Mã đơn đúng số từ lúc này
@@ -18939,8 +19871,16 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
       await q4Sleep(350);
       if (document.hidden) an = true;
       if (Date.now() - nhip > 4000) che = true;
-      nhip = Date.now();
+      const h0 = q4HopN;
       await q4Wait();
+      nhip = Date.now();
+      if (q4HopN !== h0) {
+        // (1.22.15) hộp “THÔNG BÁO” hiện lúc mở đơn (ảnh 02/12: hộp trống chữ, Mã đơn còn trống) → có thể trang nạp đơn hỏng: tính giờ lại, đơn trống thì chưa chốt lần này
+        hopMo = true;
+        sig = '';
+        maAt = okAt = rongAt = 0;
+        t0 = Date.now();
+      }
       d = q4Don();
       if (!d || (d.ma && q4K(d.ma) !== r.key)) {
         sig = '';
@@ -18986,7 +19926,7 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
       const dung = panelSo() === r.key;
       const inf = dung ? blInfoRead() : null;
       const cu = q4.items[r.key];
-      it.chac = !che && ((q4Rong() && !an) || (q4Good(cu) && cu.ghi.some((g) => /^đơn không có/.test(g)))) ? 1 : 0;
+      it.chac = !che && ((q4Rong() && !an && !hopMo) || (q4Good(cu) && cu.ghi.some((g) => /^đơn không có/.test(g)))) ? 1 : 0;
       if (!it.thua.length) {
         let ps = inf ? (inf.tbThua.length ? inf.tbThua : inf.parcels.length ? inf.parcels : inf.files) : [];
         const ds = [...String(r.dat || '').matchAll(/(\d+[a-z]?)\s*\(\s*(\d+[a-z]?)\s*\)/gi)].map((m) => `${idNorm(m[2])}|${idNorm(m[1])}`);
@@ -19001,6 +19941,7 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
       }
       const gt = dung ? q4Gt() : '';
       if (gt) it.ghi.push(`giấy tờ đính kèm: ${gt}`);
+      if (hopMo) it.ghi.push('trang hiện hộp “Thông báo” lúc mở đơn');
       if (!it.chac) it.ghi.push('chưa chắc là đơn trống (tab bị che / trang chậm / đơn thiếu một phần) – quét lại sẽ đọc lại');
     }
     return it;
@@ -19022,6 +19963,7 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
     const tries = {};
     let nNew = 0;
     let badRow = 0;
+    let lamLai = false;
     let prevSig = '';
     let tot = 0;
     let msg = '';
@@ -19042,7 +19984,13 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
     const go = async (el) => {
       const s0 = q4Sig();
       clickPage(el.tagName === 'LI' ? el.querySelector('a, button') || el : el);
-      const ok = await q4Until(() => !listBusy() && q4Sig() && q4Sig() !== s0, 20000, alive);
+      const doiDs = () => !listBusy() && !!q4Sig() && q4Sig() !== s0;
+      await q4Until(() => doiDs() || pageDialog(), 20000, alive); // (1.22.15) hộp hiện ra → thôi chờ, trả lời hộp trước
+      if (pageDialog()) {
+        await q4Wait();
+        await q4Until(doiDs, 5000, alive);
+      }
+      const ok = doiDs();
       let s = '';
       for (let i = 0; i < 12 && s !== q4Sig(); i++) {
         s = q4Sig();
@@ -19058,10 +20006,24 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
         if (!p || (i ? i.a <= 1 : p.cur === '1' || (!p.cur && !p.prev))) break;
         say('', 'về trang 1');
         const el = p.first || p.prev;
-        if (!el || !(await go(el))) throw new Error('không về được trang 1 của danh sách – bạn bấm về trang 1 rồi quét lại');
+        let duoc = !!el && (await go(el));
+        for (let h = 1; el && !duoc && h <= 3; h++) {
+          await q4Hop(true);
+          await q4Tick(2000 * h);
+          q4Stop();
+          const i2 = q4Info();
+          duoc = !!(i && i2 && i2.a !== i.a) || (await go((ldPager() || {}).first || (ldPager() || {}).prev || el));
+        }
+        if (!duoc) throw new Error('không về được trang 1 của danh sách');
       }
     };
-    try {
+    // một lượt đi hết danh sách (hồ sơ đã đọc thì bỏ qua) – lỗi giữa chừng → q4Run tự làm lại
+    const luot = async () => {
+      seen.clear();
+      all.clear();
+      tot = 0;
+      badRow = 0;
+      await q4Hop(true);
       await q4Wait();
       await q4Close();
       await ve1();
@@ -19097,6 +20059,7 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
             badRow = 0;
           } catch (e) {
             if (e.hard || S.stopReq || !isAlive()) throw e;
+            await q4Hop(true); // (1.22.15) hộp kiểu khác đang đè → đồng ý rồi đọc lại
             if (!q4Good(q4.items[r.key]) || q4B(q4.items[r.key].buoc) !== q4B(r.step)) // (đọc lại đơn trống mà lỗi → giữ bản đã có)
               q4.items[r.key] = { so: r.so, buoc: r.step, cb: r.cb, vao: r.vao, tiep: r.tiep, nop: r.nop, chu: [], thua: [], ghi: [], loi: String(e.message || e).slice(0, 200), at: Date.now() };
             if (++badRow >= 6) throw new Error(`6 lần liền không đọc được hồ sơ (lần cuối ${r.so}: ${e.message}) – kiểm tra trang / đăng nhập rồi bấm “Quét tiếp”`);
@@ -19109,7 +20072,13 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
         }
         const pg = ldPager();
         if ((inf && inf.b >= inf.n) || !pg || !pg.next) {
-          if (vong >= 3 || !(doi || (tot && tot > all.size))) break;
+          if (vong >= 3 || !(doi || (tot && tot > all.size))) {
+            // (1.22.15) còn hồ sơ chưa đọc được / chưa chắc → đi lại thêm một vòng, đọc lại các hồ sơ đó (một lần)
+            const con = [...seen].filter((k) => !q4Chac(q4.items[k]));
+            if (lamLai || !con.length) break;
+            lamLai = true;
+            con.forEach((k) => (tries[k] = 1));
+          }
           // danh sách đổi lúc quét → đi lại một vòng (chỉ đọc hồ sơ chưa có, nhanh)
           vong++;
           doi = false;
@@ -19120,7 +20089,18 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
           continue;
         }
         say('', 'sang trang sau');
-        if (!(await go(pg.next))) throw new Error('bấm “trang sau” mà danh sách không đổi – bấm “Quét tiếp” để thử lại');
+        // (1.22.15) trang chậm / có hộp đè → trả lời hộp, chờ, bấm lại (danh sách đã sang trang thì thôi)
+        for (let k = 1; !(await go(pg.next)); k++) {
+          await q4Hop(true);
+          await q4Wait();
+          await q4Tick(2000 * k);
+          q4Stop();
+          const i2 = q4Info();
+          if (inf && i2 && i2.a !== inf.a) break;
+          if (k >= 4) throw new Error('bấm “trang sau” mà danh sách không đổi');
+          const p2 = ldPager();
+          if (p2 && p2.next) pg.next = p2.next;
+        }
       }
       // đi đủ danh sách (không đủ dòng → không bỏ hồ sơ cũ nào) → bỏ hồ sơ không còn ở bước 4
       const lack = tot ? tot - all.size : 0;
@@ -19132,6 +20112,27 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
       msg = `<div class="${bad || lack > 0 ? 'bad' : 'ok'}">✓ Đã quét hết danh sách: ${Object.values(q4.items).filter((x) => q4B(x.buoc) === 4).length} hồ sơ ở bước 4, ${Object.values(q4.items).filter((x) => q4B(x.buoc) === 2).length} ở bước 2${bad ? ` · ${bad} hồ sơ chưa đọc được (ghi ở cột Ghi chú, bấm quét lại để thử tiếp)` : ''}${
         lack > 0 ? ` · trang ghi ${tot} hồ sơ mà chỉ thấy ${all.size} số khác nhau (danh sách đổi lúc quét / trùng số) – nên quét thêm một lượt` : ''
       }.</div>`;
+    };
+    try {
+      // (1.22.15 – “cho nó đọc liên tục”) lượt lỗi → chờ rồi tự làm lại từ trang 1; 8 lần liền không đọc thêm được hồ sơ nào mới thôi (■ Dừng / đóng bảng → thôi ngay)
+      for (let hong = 0; ; ) {
+        const n0 = nNew;
+        try {
+          await luot();
+          break;
+        } catch (e) {
+          q4Stop();
+          hong = nNew > n0 ? 1 : hong + 1;
+          if (hong > 8) throw e;
+          log0(`📋 quét: ${(e && e.message) || e} – tự làm lại (lần ${hong})`);
+          for (let g = 5 * hong; g > 0; g--) {
+            setStatus(`📋 ${(e && e.message) || e} – tự quét tiếp sau ${g} giây (lần ${hong}/8)`, true);
+            await q4Tick(1000);
+            q4Stop();
+          }
+          setStatus('📋 Đang quét tiếp…');
+        }
+      }
     } catch (e) {
       msg = `<div class="bad">■ ${esc(String((e && e.message) || e))}</div><div class="hint">Phần đã đọc vẫn giữ – bấm “📋 Quét tiếp” để làm tiếp, “⬇ Excel” để lấy phần đã có.</div>`;
       if (S.stopReq)
@@ -19231,6 +20232,54 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
     e.setUint32(16, off, true);
     return new Blob([...parts, ...cen, e.buffer], { type: CT + 'sheet' });
   }
+  // ----- (1.22.26 – bạn 03/12: “Có, thêm cột Thôn”) cột Thôn của Excel quét: tách từ địa chỉ thửa trong đơn, ghi về một kiểu (“thôn Bình TânXã Bắc Lũng…”
+  // → “Thôn Bình Tân”); “Lọng Kiều” thiếu chữ Thôn → chỉ nhận khi đúng tên MỘT thôn đã thấy ở địa chỉ khác. Không có → theo TB cùng số biên nhận trong dữ
+  // liệu đã nạp (ghi rõ ở Ghi chú); vẫn không có → để trống, không đoán
+  const q4DcPhan = (dc) =>
+    String(dc || '')
+      .normalize('NFC')
+      .replace(/\s+/g, ' ')
+      .replace(/(xã|phường|thị trấn)\s.*$/i, '')
+      .split(',')
+      .map((p) => p.trim())
+      .filter(Boolean);
+  const q4Hoa = (s) => s.split(' ').map((w) => w.charAt(0).toLocaleUpperCase('vi') + w.slice(1).toLocaleLowerCase('vi')).join(' ');
+  function q4ThonDc(dc, biet) {
+    const ps = q4DcPhan(dc);
+    for (const re of [/^(thôn|tổ dân phố|tdp|khu phố)\s+(.+)$/i, /^(xóm|bản|làng)\s+(.+)$/i])
+      for (const p of ps) {
+        const m = re.exec(p);
+        if (!m) continue;
+        const loai = /^tdp$/i.test(m[1]) ? 'tổ dân phố' : m[1].toLocaleLowerCase('vi');
+        return loai.charAt(0).toLocaleUpperCase('vi') + loai.slice(1) + ' ' + q4Hoa(m[2]);
+      }
+    for (const p of ps) {
+      const s = biet && biet.get(p.toLocaleLowerCase('vi'));
+      if (s && s.size === 1) return [...s][0];
+    }
+    return '';
+  }
+  // tên riêng (không có chữ Thôn / Tổ dân phố) → các tên đủ đã thấy trong kết quả quét và dữ liệu đã nạp
+  function q4ThonBiet(its) {
+    const m = new Map();
+    for (const dc of [...its.flatMap((it) => it.thua.map((t) => t.dc)), ...S.data.flatMap((x) => ((x && x.thua) || []).map((t) => t && t.diaChi))]) {
+      const t = q4ThonDc(dc);
+      if (!t) continue;
+      const k = t.replace(/^(Thôn|Tổ dân phố|Khu phố|Xóm|Bản|Làng) /, '').toLocaleLowerCase('vi');
+      m.set(k, (m.get(k) || new Set()).add(t));
+    }
+    return m;
+  }
+  // thôn của thửa t theo TB cùng số biên nhận (đúng 1 TB): đúng thửa đó của TB, không có thì thôn chung của mọi thửa của TB
+  function q4ThonTb(it, t, biet) {
+    const l = tbOfSo(it.so).list;
+    if (l.length !== 1) return null;
+    const ts = (l[0].thua || []).filter(Boolean);
+    const d = t && t.to ? ts.find((y) => idNorm(y.soTo) === String(t.to) && idNorm(y.soThua) === String(t.thua)) : null;
+    const chung = uniq(ts.map((y) => q4ThonDc(y.diaChi, biet)).filter(Boolean));
+    const ten = (d && q4ThonDc(d.diaChi, biet)) || (chung.length === 1 ? chung[0] : '');
+    return ten ? { ten, tb: String(l[0].tb) } : null;
+  }
   function q4Export() {
     // đơn trống mà số biên nhận có tờ/thửa → ghi theo số biên nhận (chỉ trong Excel, có ghi rõ ở Kiểm tra + Ghi chú)
     const its = Object.values(q4.items).map((it) => {
@@ -19247,20 +20296,37 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
       const k = q4Kt(it, tm);
       return k.length ? { v: k.join('; '), hl: 1 } : 'OK';
     };
-    const info = (it) => [kt(it), it.nop, it.tiep, it.buoc, it.cb, it.vao, ghi(it)];
+    const info = (it, them) => [kt(it), it.nop, it.tiep, it.buoc, it.cb, it.vao, [ghi(it), them].filter(Boolean).join('; ')];
+    const biet = q4ThonBiet(its);
+    const thon = (it, t) => {
+      const a = q4ThonDc(t.dc, biet);
+      if (a) return { ten: a, ghi: '' };
+      const b = q4ThonTb(it, t, biet);
+      return b ? { ten: b.ten, ghi: `thôn theo dữ liệu TB ${b.tb}` } : { ten: '', ghi: '' };
+    };
     const hInfo = ['Kiểm tra', 'Người nộp', 'Tiếp nhận', 'Bước XL', 'CB chuyển', 'Vào lúc', 'Ghi chú'];
     const wInfo = [32, 24, 17, 30, 20, 17, 45];
+    const thuaO = (it) => (thuaX(it).length ? thuaX(it) : [{ to: '', thua: '', dt: '', dc: '' }]);
     const theoThua = (l) =>
-      l.flatMap((it, i) => (thuaX(it).length ? thuaX(it) : [{ to: '', thua: '', dt: '', dc: '' }]).map((t) => [i + 1, it.so, ten(it), cc(it), num(t.to), num(t.thua), t.dt, t.dc, ...info(it)]));
-    const hThua = { head: ['STT hồ sơ', 'Số biên nhận', 'Họ tên (căn cước)', 'Số CCCD', 'Số tờ', 'Số thửa', 'Diện tích (m²)', 'Địa chỉ thửa', ...hInfo], w: [8, 24, 28, 17, 8, 9, 11, 38, ...wInfo] };
+      l.flatMap((it, i) =>
+        thuaO(it).map((t) => {
+          const th = thon(it, t);
+          return [i + 1, it.so, ten(it), cc(it), num(t.to), num(t.thua), t.dt, t.dc, th.ten, ...info(it, th.ghi)];
+        })
+      );
+    const hThua = { head: ['STT hồ sơ', 'Số biên nhận', 'Họ tên (căn cước)', 'Số CCCD', 'Số tờ', 'Số thửa', 'Diện tích (m²)', 'Địa chỉ thửa', 'Thôn', ...hInfo], w: [8, 24, 28, 17, 8, 9, 11, 38, 18, ...wInfo] };
     const b4 = its.filter((it) => q4B(it.buoc) !== 2);
     const b2 = its.filter((it) => q4B(it.buoc) === 2);
-    const r2 = b4.map((it, i) => [i + 1, it.so, ten(it), cc(it), thuaX(it).length, thuaX(it).map((t) => `tờ ${t.to} thửa ${t.thua}`).join('; '), ...info(it)]);
+    const r2 = b4.map((it, i) => {
+      const th = thuaO(it).map((t) => thon(it, t));
+      const v = (k) => uniq(th.map((y) => y[k]).filter(Boolean)).join('; ');
+      return [i + 1, it.so, ten(it), cc(it), thuaX(it).length, thuaX(it).map((t) => `tờ ${t.to} thửa ${t.thua}`).join('; '), v('ten'), ...info(it, v('ghi'))];
+    });
     return saveFile(
       `ho-so-buoc-4-${stamp()}.xlsx`,
       q4Xlsx([
         { name: 'Theo thửa', ...hThua, rows: theoThua(b4) },
-        { name: 'Theo hồ sơ', head: ['STT', 'Số biên nhận', 'Họ tên (căn cước)', 'Số CCCD', 'Số lượng thửa', 'Các thửa', ...hInfo], w: [6, 24, 28, 17, 10, 45, ...wInfo], rows: r2 },
+        { name: 'Theo hồ sơ', head: ['STT', 'Số biên nhận', 'Họ tên (căn cước)', 'Số CCCD', 'Số lượng thửa', 'Các thửa', 'Thôn', ...hInfo], w: [6, 24, 28, 17, 10, 45, 18, ...wInfo], rows: r2 },
         { name: 'Bước 2', ...hThua, rows: theoThua(b2) },
       ])
     );
@@ -19295,5 +20361,599 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
       if (r && r.items) q4 = r;
     } catch (e) {}
     q4Btns();
+  })();
+  // ===================== ✅ (1.22.18) Hồ sơ “Đã kết ISO” → tích hết → Chuyển tiếp → Trả hồ sơ (Bắc Lũng) =====================
+  // bạn 03/12 (ảnh Quy trình bước 4: Kết ISO đã tích, Giấy tờ đính kèm / Lưu kho chưa tích): “các hồ sơ đang ở trạng thái kết iso thì hãy tích hết rồi
+  // chuyển tiếp rồi bấm lại trả hồ sơ”. Hai lần bấm: (1) đọc danh sách đang hiện (giữ bộ lọc của bạn) – CHỈ ĐỌC – gom hồ sơ ghi “Đã kết ISO” ở bước 4 / 5;
+  // (2) bạn bấm “▶ Làm N hồ sơ” → làm ĐÚNG các số đã gom: bước 4 (Kết ISO đã tích thật trong Quy trình) → tích nốt các ô → Chuyển tiếp “5. Trả kết quả” cho
+  // tài khoản Chuyên viên → mở lại → Trả hồ sơ → Thực hiện → Đồng ý. Không cần dữ liệu TB; số nào là của một TB thì ghi mốc cho TB đó. Lưu từng bước
+  // (tbIsoLoat) – trang tải lại thì tự làm tiếp. “Thực thi” / “Thực hiện” bấm một lần;
+  // mở lại sau 1 phút mà hồ sơ vẫn nguyên bước cũ mới bấm thêm đúng một lần.
+  const IL_KEY = 'tbIsoLoat';
+  const IL_ON = 'vbdlis-dien-nhanh-isoloat';
+  let il = { items: [], at: 0 };
+  let ilOn = false;
+  const ilSave = () => rawStore.set({ [IL_KEY]: il });
+  const ilSs = (v) => {
+    try {
+      if (v === undefined) return JSON.parse(sessionStorage.getItem(IL_ON) || 'null');
+      if (v) sessionStorage.setItem(IL_ON, JSON.stringify(v));
+      else sessionStorage.removeItem(IL_ON);
+    } catch (e) {}
+    return null;
+  };
+  const ilAlive = () => !S.stopReq && isAlive();
+  const ilCon = () => il.items.filter((x) => !x.st || x.st === 'trk');
+  const ilStep = (s) => stepNo(s);
+  const ilIsoRow = (r) => /trang thai\s*:?\s*da ket iso\b/.test(norm(r.tr.innerText || '')) || /\bda ket iso\b/.test(norm(r.tr.innerText || ''));
+  const ilPanelSo = () => {
+    const b = blInfoBox();
+    const m = b && /Số biên nhận\s*:?\s*([^\n]+)/i.exec(String(b.innerText || '').normalize('NFC'));
+    return m ? q4K(m[1]) : '';
+  };
+  function ilBtn() {
+    const b = $('#ilBtn');
+    if (!b) return;
+    b.style.display = isBL() && !isLd() ? '' : 'none';
+    const n = ilCon().length;
+    b.textContent = ilOn ? `■ Dừng (còn ${n})` : '✅ Đã kết ISO → Trả hồ sơ';
+  }
+  const ilSay = (t) => {
+    const v = il.items;
+    const n = (k) => v.filter((x) => x.st === k).length;
+    setResult(
+      `<div class="sum">✅ Hồ sơ “Đã kết ISO” → Trả hồ sơ</div><div class="ln muted">${v.length} hồ sơ · đã trả <b>${n('xong')}</b> · còn ${ilCon().length}${n('loi') ? ` · <b>${n('loi')}</b> cần xem` : ''}</div><div class="ln">⏳ ${esc(t)}</div>`
+    );
+  };
+  const ilErr = (m, o) => Object.assign(new Error(m), o || {});
+  // bạn đang bấm / gõ trên trang → chờ bạn ngưng 2,5 giây
+  async function ilQuiet() {
+    while (Date.now() - USER.at < 2500) {
+      q4Stop();
+      await q4Tick(400);
+    }
+  }
+  // hộp của trang: một nút (chỉ báo) → bấm, trả chữ (loi: báo lỗi); hộp hỏi → “Đồng ý” (“đồng ý hết”); xác thực / đăng nhập / xóa → chờ bạn. Không có hộp → null
+  async function ilHop() {
+    const cho = async (dk) => {
+      needYou('✅ Trả hồ sơ loạt: trang đang hỏi – bạn trả lời');
+      setStatus('⏸ Trang đang hỏi – bạn trả lời, tiện ích làm tiếp', true);
+      while (dk()) {
+        q4Stop();
+        await q4Tick(700);
+      }
+      stopNeed();
+      return { ok: '(bạn đã trả lời)' };
+    };
+    const cap = () => {
+      const c = captchaState();
+      return !!c && !c.solved;
+    };
+    if (cap()) return cho(cap);
+    const pd = pageDialog();
+    if (pd) {
+      await q4Tick(350); // hộp vừa hiện chưa kịp có chữ
+      const p = pageDialog();
+      if (!p) return null;
+      const t = norm(`${p.title || ''} ${dlgBody(p)}`);
+      const chu = dlgShow(p);
+      if (Q4_KHONG.test(t) || captchaText(p.text)) return cho(() => !!pageDialog() && pageDialog().box === p.box);
+      const l = q4Nut(p);
+      const b = l.length === 1 ? l[0] : ['dong y', 'co', 'xac nhan', 'ok'].map((w) => l.filter((x) => btnText(x) === w)).filter((x) => x.length === 1).map((x) => x[0])[0];
+      if (!b) return cho(() => !!pageDialog() && pageDialog().box === p.box);
+      log0(`✅ trang hiện “${chu}” – bấm “${String(b.value || b.textContent || '').trim()}”`);
+      clickPage(b);
+      await q4Until(() => !p.box.isConnected || !shownEl(p.box), 4000, ilAlive);
+      return dlgIsErr(p) ? { loi: chu } : { ok: chu };
+    }
+    const d = await act('dialogState');
+    if (!realDlgOpen(d)) return null;
+    const chu = d.map((x) => realDlgIdx(x).map((i) => `${(x.titles || [])[i] || ''} ${(x.texts || [])[i] || ''}`).join(' ')).join(' ').trim();
+    if (!chu || Q4_KHONG.test(norm(chu))) return null;
+    const ag = (await act('answerDialog', { rules: [], learned: [], agreeAll: true })).find((x) => x.ok);
+    if (!ag) return null;
+    log0(`✅ trang hỏi “${ag.title}” – bấm “${ag.btn}”`);
+    await q4Sleep(500);
+    return ERR_TOAST.test(norm(chu)) ? { loi: chu.slice(0, 150) } : { ok: chu.slice(0, 150) };
+  }
+  const IL_WIN = /^(tra ho so|ket iso|chon nguoi xu ly|quy trinh xu ly)\b/;
+  const ilOpen = () => shownModals().some((m) => IL_WIN.test(norm(titleOf(m)))) || !!qtModal() || !!chooserModal();
+  async function ilClose() {
+    for (let i = 0; i < 8 && ilOpen(); i++) {
+      if (pageDialog() && !S.stopReq) await ilHop();
+      const n = shownModals().length;
+      await act('closeTop', { win: '^(tra ho so|ket iso|chon nguoi xu ly|quy trinh xu ly)', any: true });
+      await q4Until(() => shownModals().length < n, 4000, () => true);
+      await q4Sleep(300);
+    }
+    if (ilOpen()) throw ilErr('không đóng được cửa sổ đang mở – bạn đóng tay rồi bấm lại', { hard: 1 });
+  }
+  // gõ số vào ô tìm → đúng MỘT dòng có số đó (bảng đã tải lại sau cú tìm) | null không thấy
+  async function ilTim(it) {
+    const sb = sbnSearch();
+    if (!sb) throw ilErr('không thấy ô tìm “Số biên nhận” của danh sách');
+    let moved = false;
+    const box = listBox();
+    const mo = new MutationObserver(() => (moved = true));
+    if (box) mo.observe(box, { childList: true, subtree: true, characterData: true });
+    try {
+      typeInto(sb.input, it.so);
+      S.sweepTyped = sb.input.value;
+      await q4Sleep(400);
+      if (sb.btn) clickPage(sb.btn);
+      else pressEnter(sb.input);
+      S.busySince = 0;
+      await q4Sleep(1200);
+      const t0 = Date.now();
+      let prev = null;
+      let none = 0;
+      while (Date.now() - t0 < 20000 * slowK()) {
+        q4Stop();
+        if (pageDialog()) {
+          const d = await ilHop();
+          if (d && d.loi) throw ilErr(`tìm hồ sơ, trang báo “${d.loi}”`);
+        }
+        if (listBox() !== box) moved = true;
+        const on = !listBusy() && !pageWorking();
+        const rows = on ? q4Rows() : [];
+        const hit = rows.filter((r) => r.so === it.so);
+        if (on && hit.length > 1) throw ilErr(`danh sách có ${hit.length} hồ sơ cùng số`, { stop1: 1 });
+        if (on && hit.length === 1 && (moved || Date.now() - t0 > 6000)) {
+          if (prev === hit[0].tr) return hit[0];
+          prev = hit[0].tr;
+        } else prev = null;
+        none = on && moved && !hit.length ? none + 1 : 0;
+        if (none >= 5) return null;
+        await q4Tick(500);
+      }
+      return null;
+    } finally {
+      mo.disconnect();
+    }
+  }
+  // chọn dòng (khung “Thông tin hồ sơ” phải hiện ĐÚNG số) → Xử lý hồ sơ → Quy trình đứng yên
+  async function ilMo(it, r) {
+    const tr = () => (r.tr.isConnected ? r.tr : (q4Rows().find((x) => x.so === it.so) || r).tr);
+    tr().scrollIntoView({ block: 'center' });
+    await q4Sleep(300);
+    for (const how of ['plain', 'first', 'row', 'plain']) {
+      if (rowSelected(tr()) && ilPanelSo() === it.key) break;
+      clickRowCell(tr(), how);
+      await q4Until(() => rowSelected(tr()) && ilPanelSo() === it.key, 4000, ilAlive);
+      q4Stop();
+    }
+    if (ilPanelSo() !== it.key) throw ilErr('bấm vào hồ sơ mà khung “Thông tin hồ sơ” chưa hiện đúng số – chưa làm gì');
+    for (let lan = 1; ; lan++) {
+      const b = btnXuLyHoSo();
+      if (!b) throw ilErr('không thấy nút “Xử lý hồ sơ”');
+      const t0 = Date.now();
+      clickPage(b);
+      const co = () => qtModal() && qtRows(qtModal()).length;
+      await q4Until(() => co() || pageDialog() || toastsSince(t0).some(toastBad), 25000, ilAlive);
+      q4Stop();
+      const bad = toastsSince(t0).find(toastBad);
+      const d = pageDialog() ? await ilHop() : null;
+      if (co() || (d && !d.loi && (await q4Until(co, 8000, ilAlive)))) break;
+      const why = (d && (d.loi || d.ok)) || (bad && bad.raw) || 'không hiện Quy trình xử lý';
+      if (lan >= 3) throw ilErr(`bấm “Xử lý hồ sơ”: ${String(why).slice(0, 150)}`);
+      await q4Sleep(1500);
+      clickRowCell(tr(), 'plain');
+      await q4Sleep(1200);
+    }
+    const q = await qtSettled(ilAlive);
+    q4Stop();
+    if (!q) throw ilErr('Quy trình xử lý chưa tải xong');
+    if (qtFilterText(q.m)) throw ilErr('ô “Nhập tên tác vụ cần tìm” của Quy trình đang có chữ');
+    return q;
+  }
+  const ilDung = (it) => {
+    if (ilPanelSo() !== it.key) throw ilErr('khung “Thông tin hồ sơ” không còn đúng số của hồ sơ này – dừng hồ sơ này');
+  };
+  async function ilCho(it, at) {
+    ilSay(`${it.so}: vừa bấm mà trang chưa đổi – chờ đủ 1 phút rồi mở lại xem`);
+    await ilClose();
+    while (Date.now() - at < 60000) {
+      q4Stop();
+      await q4Tick(1000);
+    }
+  }
+  // bước 4, Kết ISO đã tích: tích nốt các ô → Chuyển tiếp “5. Trả kết quả”
+  async function ilChuyen(it, q) {
+    const iso = q.rows.find((r) => qtKindOf(r) === 'iso');
+    if (!iso || !iso.chk || !iso.chk.checked) throw ilErr('trong Quy trình ô “Kết ISO” chưa tích – không đụng vào hồ sơ này', { stop1: 1 });
+    // đã bấm “Thực thi” mà Quy trình mở lại vẫn ở bước 4 (trang tải lại đúng lúc đó…): chờ đủ 1 phút, mở lại; vẫn bước 4 = chưa chuyển → bấm lại MỘT lần
+    if (it.fwdAt && (it.fwdN || 0) >= 2) throw ilErr(`đã bấm “Thực thi” 2 lần (lần cuối ${fmtTime(it.fwdAt)}) mà hồ sơ vẫn ở bước 4 – bạn xem trên VBDLIS`, { stop1: 1 });
+    if (it.fwdAt && Date.now() - it.fwdAt < 60000) return ilCho(it, it.fwdAt);
+    for (const r0 of q.rows) {
+      const now = () => qtRows(qtModal()).find((y) => y.key === r0.key);
+      let r = now();
+      if (!r || !r.chk) throw ilErr(`không thấy ô “Đã xử lý” của ${r0.name}`);
+      if (r.chk.checked) continue;
+      ilSay(`${it.so}: tích “${r0.name}”`);
+      await ilQuiet();
+      ilDung(it);
+      const t0 = Date.now();
+      r.chk.click();
+      let ok = false;
+      while (!ok && Date.now() - t0 < 12000 * slowK()) {
+        await q4Tick(350);
+        q4Stop();
+        const d = await ilHop();
+        if (d && d.loi) throw ilErr(`tích “${r0.name}”, trang báo “${d.loi}”`, { stop1: 1 });
+        const bad = toastsSince(t0).find(toastBad);
+        if (bad) throw ilErr(`tích “${r0.name}”, trang báo “${bad.raw.slice(0, 150)}”`, { stop1: 1 });
+        r = now();
+        ok = !!(r && r.chk && r.chk.checked) && Date.now() - t0 > 700;
+      }
+      if (!ok) throw ilErr(`chưa tích được “Đã xử lý” – ${r0.name}`);
+    }
+    const q2 = await qtSettled(ilAlive);
+    if (!q2 || q2.v !== 'kq' || q2.rows.some((r) => !r.chk.checked)) throw ilErr('Quy trình còn ô chưa tích – chưa bấm “Chuyển tiếp”');
+    ilSay(`${it.so}: Chuyển tiếp “5. Trả kết quả”`);
+    await ilQuiet();
+    ilDung(it);
+    const fb = [...q2.m.querySelectorAll('button, a')].find((b) => shownEl(b) && btnText(b) === 'chuyen tiep');
+    if (!fb) throw ilErr('không thấy nút “Chuyển tiếp”');
+    let t0 = Date.now();
+    clickPage(fb);
+    while (!chooserModal()) {
+      await q4Tick(400);
+      q4Stop();
+      const d = await ilHop();
+      if (d && d.loi) throw ilErr(`bấm “Chuyển tiếp”, trang báo “${d.loi}”`, { stop1: 1 });
+      const bad = toastsSince(t0).find(toastBad);
+      if (bad) throw ilErr(`bấm “Chuyển tiếp”, trang báo “${bad.raw.slice(0, 150)}”`, { stop1: 1 });
+      if (Date.now() - t0 > 30000 * slowK()) throw ilErr('bấm “Chuyển tiếp” mà chưa thấy cửa sổ chọn người');
+    }
+    const m = chooserModal();
+    const inf = await chooserSettled(m, ilAlive);
+    q4Stop();
+    if (!inf) throw ilErr(chooserNotReady());
+    const st = norm(inf.step);
+    if (!BL_FWD[5].re.test(st) || !/\(tiep theo\)/.test(st) || /tra ve|\(truoc\)/.test(st)) throw ilErr(`ô bước nhận là “${inf.step}”, không phải “5. Trả kết quả (Tiếp theo)”`, { stop1: 1 });
+    const rs = uniq((inf.rows || []).map((r) => String(r.acc || '').replace(/\s+/g, '')).filter(Boolean));
+    const me = rs.filter((a) => [S.opts.blCV, loginName()].some((v) => v && accNorm(v) === accNorm(a)));
+    const acc = me[0] || (rs.length === 1 ? rs[0] : '');
+    if (!acc) throw ilErr(`bảng chọn người có ${rs.length} tài khoản mà không có tài khoản của bạn – tiện ích không đoán`, { stop1: 1 });
+    const p = await pickAccount(m, acc, ilAlive);
+    if (!p.ok) throw ilErr(p.why);
+    await ilQuiet();
+    ilDung(it);
+    it.fwdAt = Date.now();
+    it.fwdN = (it.fwdN || 0) + 1;
+    it.acc = acc;
+    await ilSave(); // ghi dấu TRƯỚC khi bấm
+    t0 = Date.now();
+    const why = chooserFinalClick(m, acc, st);
+    if (why) {
+      it.fwdAt = 0;
+      it.fwdN--;
+      await ilSave();
+      throw ilErr(`không bấm “Thực thi”: ${why}`);
+    }
+    let dong = 0;
+    for (;;) {
+      await q4Tick(300);
+      q4Stop();
+      const bad = toastsSince(t0).find(toastBad);
+      const d = await ilHop();
+      if (bad || (d && d.loi)) throw ilErr(`bấm “Thực thi”, trang báo “${((bad && bad.raw) || d.loi).slice(0, 150)}”`, { stop1: 1 });
+      if (!(m.isConnected && shownEl(m))) {
+        dong = dong || Date.now();
+        if (toastsSince(t0).some(toastOk) || (Date.now() - dong > 2500 && !pageWorking())) break;
+      }
+      if (Date.now() - t0 > 90000 * slowK()) throw ilErr('90 giây sau khi bấm “Thực thi” cửa sổ chọn người chưa đóng', { stop1: 1 });
+    }
+    it.st = 'trk';
+    await ilSave();
+    const x = blTbOfSo(it.so);
+    if (x) {
+      if (blSt(x).blWait) await setMark(x.tb, 'blWait', null);
+      blSyncMin(x, 4);
+      markStage(x.tb, 'trk', 'auto');
+    }
+  }
+  // bước 5: tác vụ k ('iso' / 'tra') → Xử lý tác vụ → Thực hiện → Đồng ý
+  async function ilTacVu(it, k) {
+    const ten = k === 'iso' ? 'Kết ISO' : 'Trả hồ sơ';
+    const win = () => (k === 'iso' ? isoModal() : traModal());
+    const r = qtRows(qtModal()).find((y) => qtKindOf(y) === k);
+    if (!r || !r.link) throw ilErr(`không thấy “Xử lý tác vụ” của ${ten}`);
+    ilSay(`${it.so}: ${ten}`);
+    await ilQuiet();
+    ilDung(it);
+    if (k === 'iso') S.isoClickAt = Date.now();
+    clickPage(r.link);
+    await q4Until(() => win() || pageDialog(), 20000, ilAlive);
+    q4Stop();
+    const d0 = pageDialog() ? await ilHop() : null;
+    if (d0 && d0.loi) throw ilErr(`mở ${ten}, trang báo “${d0.loi}”`, { stop1: 1 });
+    if (!(await q4Until(win, 8000, ilAlive))) throw ilErr(`chưa thấy cửa sổ “${ten}”`);
+    await q4Sleep(700);
+    const m = win();
+    const go = m && [...m.querySelectorAll('button, a, input[type="button"], input[type="submit"]')].find((b) => shownEl(b) && btnText(b) === 'thuc hien');
+    if (!go) throw ilErr(`không thấy nút “Thực hiện” của ${ten}`);
+    await ilQuiet();
+    ilDung(it);
+    if (k === 'tra') {
+      it.traAt = Date.now();
+      it.traN = (it.traN || 0) + 1;
+      await ilSave(); // ghi dấu TRƯỚC khi bấm
+    }
+    const t0 = Date.now();
+    clickPage(go);
+    let dong = 0;
+    let ban = 0;
+    for (;;) {
+      await q4Tick(300);
+      q4Stop();
+      const bad = toastsSince(t0).find(toastBad);
+      const d = await ilHop();
+      if (bad || (d && d.loi)) throw ilErr(`${ten}: trang báo “${((bad && bad.raw) || d.loi).slice(0, 150)}”`, { stop1: 1 });
+      if (pageWorking()) ban = Date.now();
+      const het = Date.now() - ban > 2000;
+      if (!(m.isConnected && shownEl(m))) {
+        dong = dong || Date.now();
+        if (het && (toastsSince(t0).some(toastOk) || Date.now() - dong > 2500)) return;
+      }
+      if (Date.now() - t0 > (ban ? 300000 : 60000) * slowK()) throw ilErr(`bấm “Thực hiện” ${ten} đã lâu mà cửa sổ chưa đóng`, { stop1: 1 });
+    }
+  }
+  async function ilGhiXong(it) {
+    it.st = 'xong';
+    it.xongAt = Date.now();
+    await ilSave();
+    const x = blTbOfSo(it.so);
+    if (!x) return;
+    if (blSt(x).blWait) await setMark(x.tb, 'blWait', null);
+    blSyncMin(x, 5);
+    markStage(x.tb, 'tra', 'auto');
+  }
+  async function ilTra(it, q) {
+    const o = (k) => q.rows.find((r) => qtKindOf(r) === k);
+    if (!o('tra').chk.checked) {
+      if (it.traAt && (it.traN || 0) >= 2) throw ilErr(`đã bấm “Thực hiện” Trả hồ sơ 2 lần (lần cuối ${fmtTime(it.traAt)}) mà chưa trả được – bạn xem trên VBDLIS`, { stop1: 1 });
+      if (it.traAt && Date.now() - it.traAt < 60000) {
+        await ilCho(it, it.traAt);
+        return 'lai';
+      }
+    }
+    if (o('iso') && !o('iso').chk.checked) {
+      await ilTacVu(it, 'iso');
+      await q4Until(() => !!qtModal(), 5000, ilAlive);
+      return 'lai'; // đọc lại Quy trình rồi mới Trả hồ sơ
+    }
+    if (!o('tra').chk.checked) await ilTacVu(it, 'tra');
+    await ilGhiXong(it);
+    return 'xong';
+  }
+  // làm MỘT hồ sơ tới khi trả xong
+  async function ilMot(it) {
+    let cu4 = 0;
+    let thieu = 0;
+    for (let i = 0; i < 12; i++) {
+      q4Stop();
+      ilSay(`${it.so}: tìm hồ sơ`);
+      const r = await ilTim(it);
+      if (!r) {
+        if (++thieu < 3) {
+          await q4Sleep(2500 * thieu);
+          continue;
+        }
+        if (it.traAt) return ilGhiXong(it); // đã bấm “Thực hiện” Trả hồ sơ rồi trang tải lại, hồ sơ không còn trong danh sách = đã trả
+        const s = ilSs() || {};
+        if (!s.f5) {
+          // bộ lọc của bạn có thể giấu hồ sơ vừa sang bước 5 → tải lại trang (bỏ lọc), tự làm tiếp
+          ilSs({ ...s, on: 1, f5: 1 });
+          log0('✅ không thấy hồ sơ trong danh sách đang lọc – tải lại trang (bỏ lọc) rồi làm tiếp');
+          location.reload();
+          await new Promise(() => {});
+        }
+        throw ilErr(it.st === 'trk' ? `đã chuyển “5. Trả kết quả” cho ${it.acc || '?'} nhưng không thấy hồ sơ trong danh sách của bạn để Trả hồ sơ` : 'không thấy hồ sơ trong danh sách', { stop1: 1 });
+      }
+      thieu = 0;
+      const q = await ilMo(it, r);
+      if (q.v === 'tra') {
+        if (it.st !== 'trk') {
+          it.st = 'trk';
+          await ilSave();
+        }
+        if ((await ilTra(it, q)) === 'xong') return ilClose();
+      } else if (q.v === 'kq') {
+        // vừa chuyển mà trang còn đưa Quy trình bước 4 cũ → đóng, chờ rồi tìm lại (không chuyển lần hai)
+        if (it.st === 'trk' && ++cu4 <= 4) {
+          await ilClose();
+          await q4Sleep(4000 * cu4);
+          continue;
+        }
+        await ilChuyen(it, q);
+      } else throw ilErr(`Quy trình không phải bước 4 / bước 5 (${q.rows.map((y) => y.name).join(', ').slice(0, 120)})`, { stop1: 1 });
+      await q4Sleep(800);
+      await ilClose();
+    }
+    throw ilErr('mở lại nhiều lần mà chưa trả được hồ sơ', { stop1: 1 });
+  }
+  function ilXong(msg, bad) {
+    const v = il.items;
+    const loi = v.filter((x) => x.st === 'loi');
+    const ok = v.filter((x) => x.st === 'xong').length;
+    setResult(
+      `<div class="sum">✅ Hồ sơ “Đã kết ISO” → Trả hồ sơ</div>${msg ? `<div class="${bad ? 'bad' : 'ok'}">${esc(msg)}</div>` : ''}<div class="ln ok">✓ Đã trả <b>${ok}</b> / ${v.length} hồ sơ</div>${
+        loi.length ? `<div class="ln bad">${loi.length} hồ sơ cần bạn xem:</div>${loi.map((x) => `<div class="ln">• ${esc(x.so)} – ${esc(x.why || '')}</div>`).join('')}` : ''
+      }${ilCon().length && !ilOn ? `<div class="ln"><button class="btn" id="ilGo">▶ Làm tiếp ${ilCon().length} hồ sơ</button></div>` : ''}`
+    );
+  }
+  const ilChan = () => {
+    if (AUTO()) return '🤖 đang bật – tắt 🤖 trước rồi bấm lại.';
+    if (S.running || S.busy) return 'Tiện ích đang làm việc khác – chờ xong rồi bấm lại.';
+    if (!isBL() || isLd()) return 'Nút này chỉ dùng cho Xã Bắc Lũng, vai trò Chuyên viên.';
+    if (!onListPage()) return 'Bạn mở Danh sách hồ sơ thụ lý (Xử lý công việc) rồi bấm lại.';
+    return '';
+  };
+  // khung chạy chung: khóa tiện ích, bắt lỗi, mở khóa
+  async function ilKhung(f) {
+    S.running = true;
+    S.stopReq = false;
+    S.armed = null;
+    ilOn = true;
+    updateRunBtn();
+    ilBtn();
+    let e0 = null;
+    try {
+      await f();
+    } catch (e) {
+      e0 = e;
+    } finally {
+      S.running = false;
+      ilOn = false;
+      updateRunBtn();
+    }
+    if (S.stopReq)
+      try {
+        await ilClose();
+      } catch (e) {}
+    S.stopReq = false;
+    ilSs(null);
+    render();
+    ilBtn();
+    return e0;
+  }
+  // (1) gom hồ sơ “Đã kết ISO” bước 4 / 5 ở mọi trang của danh sách đang hiện – chỉ đọc
+  async function ilGom() {
+    const why = ilChan();
+    if (why) return setStatus(why, true);
+    const lay = new Map();
+    let tot = 0;
+    const e0 = await ilKhung(async () => {
+      const trang = async (el) => {
+        const s0 = q4Sig();
+        clickPage(el.tagName === 'LI' ? el.querySelector('a, button') || el : el);
+        const ok = await q4Until(() => !listBusy() && !!q4Sig() && q4Sig() !== s0, 20000, ilAlive);
+        await q4Sleep(600);
+        q4Stop();
+        return ok;
+      };
+      await ilHop();
+      await ilClose();
+      for (let k = 0; k < 400; k++) {
+        const i = q4Info();
+        const p = ldPager();
+        if (!p || (i ? i.a <= 1 : !p.prev) || !(p.first || p.prev)) break;
+        if (!(await trang(p.first || p.prev))) throw ilErr('không về được trang 1 của danh sách');
+      }
+      for (let k = 0; k < 500; k++) {
+        q4Stop();
+        if (!(await q4Until(() => !listBusy() && q4Rows().length > 0, 20000, ilAlive))) {
+          q4Stop();
+          throw ilErr('danh sách trống / chưa tải xong');
+        }
+        for (const r of q4Rows()) if ([4, 5].includes(ilStep(r.step)) && ilIsoRow(r)) lay.set(r.so, { so: r.so, key: r.key, buoc: ilStep(r.step) });
+        const i = q4Info();
+        if (i) tot = i.n;
+        setResult(`<div class="sum">✅ Tìm hồ sơ “Đã kết ISO”</div><div class="ln">⏳ ${i ? `dòng ${i.a}–${i.b} / ${i.n}` : 'đang đọc'} · thấy <b>${lay.size}</b> hồ sơ</div>`);
+        const p = ldPager();
+        if ((i && i.b >= i.n) || !p || !p.next) break;
+        let ok = await trang(p.next);
+        for (let h = 1; !ok && h <= 3; h++) {
+          await ilHop();
+          await q4Tick(2000 * h);
+          const i2 = q4Info();
+          ok = !!(i && i2 && i2.a !== i.a) || (await trang((ldPager() || {}).next || p.next));
+        }
+        if (!ok) throw ilErr('bấm “trang sau” mà danh sách không đổi');
+      }
+    });
+    if (e0) return setResult(`<div class="bad">■ ${esc(String(e0.message || e0))}</div>`);
+    const v = [...lay.values()];
+    il = { items: v, at: Date.now() };
+    await ilSave();
+    ilBtn();
+    const n4 = v.filter((x) => x.buoc === 4).length;
+    setResult(
+      v.length
+        ? `<div class="sum">✅ ${v.length} hồ sơ “Đã kết ISO”${tot ? ` (trong ${tot} hồ sơ của danh sách đang hiện)` : ''}</div><div class="ln">${n4} ở bước 4: tích hết các ô → Chuyển tiếp “5. Trả kết quả” → Trả hồ sơ</div><div class="ln">${
+            v.length - n4
+          } ở bước 5: Trả hồ sơ</div><div class="hint">Trả hồ sơ rồi là không lấy lại được. Ô Giấy tờ đính kèm / Lưu kho chỉ được TÍCH, không tải file lên.</div><div class="ln"><button class="btn" id="ilGo">▶ Làm ${v.length} hồ sơ</button></div><div class="ln muted">${esc(
+            v.slice(0, 60).map((x) => x.so).join(', ')
+          )}${v.length > 60 ? ' …' : ''}</div>`
+        : `<div class="sum">✅ Không có hồ sơ “Đã kết ISO” ở bước 4 / 5${tot ? ` (đã xem ${tot} hồ sơ)` : ''}</div><div class="hint">Danh sách đang lọc thì bỏ lọc rồi bấm lại.</div>`
+    );
+  }
+  // (2) làm các hồ sơ đã gom
+  async function ilRun() {
+    const why = ilChan();
+    if (why) return setStatus(why, true);
+    const ss = ilSs() || {};
+    const e0 = await ilKhung(async () => {
+      ilSs({ ...ss, on: 1 });
+      await ilHop();
+      await ilClose();
+      let hong = 0;
+      for (;;) {
+        // hồ sơ đã chuyển bước 5 trước, rồi lần lượt
+        const it = ilCon().sort((a, b) => (b.st === 'trk') - (a.st === 'trk'))[0];
+        if (!it) break;
+        try {
+          await ilMot(it);
+          hong = 0;
+        } catch (e) {
+          if (e.hard || S.stopReq || !isAlive()) throw e;
+          it.n = (it.n || 0) + 1;
+          log0(`✅ ${it.so}: ${e.message}`);
+          if (e.stop1 || it.n >= 3) {
+            it.st = 'loi';
+            it.why = String(e.message || e).slice(0, 200);
+          }
+          await ilSave();
+          hong++;
+          if (hong >= 6) {
+            const s = ilSs() || {};
+            if ((s.hong || 0) >= 2) throw ilErr(`6 lần liền không làm được (lần cuối ${it.so}: ${e.message}) – bạn xem trang / đăng nhập rồi bấm “▶ Làm tiếp”`);
+            ilSs({ ...s, on: 1, hong: (s.hong || 0) + 1 });
+            location.reload();
+            await new Promise(() => {});
+          }
+          await ilClose();
+          await q4Sleep(1500);
+        }
+        ilBtn();
+      }
+    });
+    if (e0) needYou('✅ Trả hồ sơ loạt dừng – bạn xem', 'bad');
+    ilXong(e0 ? `■ ${e0.message || e0}` : 'Đã làm hết các hồ sơ đã gom.', !!e0);
+  }
+  root.addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b || e.detail > 1) return;
+    if (b.id === 'ilGo') return ilRun();
+    if (b.id !== 'ilBtn') return;
+    if (!ilOn) return ilGom();
+    S.stopReq = true;
+    b.textContent = '… đang dừng';
+  });
+  (async () => {
+    try {
+      const r = (await rawStore.get(IL_KEY))[IL_KEY];
+      if (r && r.items) il = r;
+    } catch (e) {}
+    ilBtn();
+    setInterval(ilBtn, 3000);
+    // trang tải lại giữa chừng (cùng tab) → tự làm tiếp
+    const s = ilSs();
+    if (!s || !s.on || !ilCon().length) return;
+    for (let i = 0, di = 0; i < 90; i++) {
+      await q4Tick(1000);
+      if (S.stopReq || AUTO()) return ilSs(null);
+      if (!S.initDone || S.running || S.busy || pageWorking()) continue;
+      if (onListPage() && q4Rows().length) {
+        await q4Tick(1500);
+        return ilRun();
+      }
+      if (!onListPage() && i > 5 && !di && navXuLyCongViec()) {
+        di = 1;
+        clickPage(navXuLyCongViec());
+      }
+    }
+    ilXong('Trang tải lại mà chưa về được Danh sách hồ sơ thụ lý – mở danh sách rồi bấm “▶ Làm tiếp”.', true);
   })();
 })();

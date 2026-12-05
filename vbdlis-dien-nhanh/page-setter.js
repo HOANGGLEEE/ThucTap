@@ -219,3 +219,46 @@ var vbdlisArmFile = function () {
   }
   return { ok: true };
 };
+
+// (1.22.18 – trang thật 03/12) danh mục Tổ dân phố / Đường trang cất ở IndexedDB “VBDLISDB” của trình duyệt. Trang tải lại đúng lúc đang ghi → kho đó RỖNG
+// mà số phiên bản ở localStorage vẫn mới: mọi ô “Tổ dân phố” chỉ còn “+ Thêm tổ dân phố …”. Rỗng → gọi đúng hàm trang vẫn dùng để tải hai danh mục
+// (VBDLISLocalDB.getAllDanhMuc), chờ tới 40 giây. Chỉ ĐỌC danh mục, không thêm gì. Trả { n: số tổ dân phố, tai: vừa tải lại, thon: tên của xã xaId }
+// eslint-disable-next-line no-unused-vars
+var vbdlisDanhMuc = async function (xaId) {
+  const D = window.VBDLISLocalDB;
+  if (!D || typeof D.getData !== 'function' || typeof D.getAllDanhMuc !== 'function' || !D.getData()) return { none: true };
+  const ds = () => {
+    const d = D.getData();
+    const v = d && d.value;
+    return v && Array.isArray(v.toDanPhos) ? v.toDanPhos : [];
+  };
+  const out = { n: ds().length, tai: false, thon: [], why: '' };
+  if (!out.n) {
+    // trang vừa tải: kho IndexedDB có thể đang đọc dở → chờ thêm chút rồi mới tải lại
+    for (let i = 0; i < 10 && !ds().length; i++) await new Promise((r) => setTimeout(r, 400));
+    if (!ds().length) {
+      try {
+        // eslint-disable-next-line no-undef
+        const G = typeof GLOBAL !== 'undefined' ? GLOBAL : window.GLOBAL;
+        const v1 = (G && G.DanhMucVersion) || {};
+        const v2 = (typeof D.getVersion === 'function' && D.getVersion()) || {};
+        const q = {};
+        for (const k of ['TODANPHO', 'DUONG']) if (v1[k] || v2[k]) q[k] = v1[k] || v2[k];
+        if (!q.TODANPHO) return { ...out, why: 'trang chưa cho biết phiên bản danh mục' };
+        D.getAllDanhMuc(q, true);
+        for (let i = 0; i < 100 && !ds().length; i++) await new Promise((r) => setTimeout(r, 400));
+        out.tai = true;
+        if (!ds().length) out.why = '40 giây máy chủ chưa trả danh mục';
+      } catch (e) {
+        return { ...out, why: 'lỗi ' + (e && e.message) };
+      }
+    }
+    out.n = ds().length;
+  }
+  out.thon = ds()
+    .filter((t) => t && +t.xaId === +xaId)
+    .map((t) => String(t.tenToDanPho || '').replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .slice(0, 300);
+  return out;
+};

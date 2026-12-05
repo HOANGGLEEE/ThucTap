@@ -191,6 +191,7 @@
     const st = stOf(K, x);
     const hoTen = hoTenOf(x);
     const t1 = (x.thua || [])[0];
+    const kieuVy = K.bl.kieuVy(x); // (1.22.14) 02/12 “Làm y Việt Yên” (chỉ phần đính file): TB có file KH….DDK / .TBXN → bước 1 không thêm giấy tờ, không tải file
     C.setTb(x);
     let cur = C.step('Kiểm tra dữ liệu và màn hình Tiếp nhận');
     if (st.hoan) throw new Error(`TB ${id} đang tạm hoãn – tiện ích không tiếp nhận`);
@@ -227,6 +228,7 @@
       (nn && !sameV(nn, hoTen) && `ô “Người nộp hồ sơ” đang là “${nn}”`) ||
       (thuaT && thuaT.rows.length && `bảng thửa đang có ${thuaT.rows.length} thửa`) ||
       (rows.length > 1 && `bảng giấy tờ có ${rows.length} dòng “${B.GIAY_TO}”`) ||
+      (kieuVy && rows.length && `bảng giấy tờ đang có dòng “${B.GIAY_TO}” (TB này không tải file ở bước 1)`) || // (1.22.14)
       (rows.length && runTb() !== id && `bảng giấy tờ đã có dòng “${B.GIAY_TO}” không do 🤖 thêm cho TB ${id}`) ||
       (px && !px.same && qtHas && `ô “Phường/Xã” đang là “${px.value}”`) ||
       '';
@@ -235,9 +237,9 @@
       throw new Error(`${why} – màn hình Tiếp nhận có dữ liệu không phải TB ${id} (đã tải lại trang 2 lần) – mở màn hình Tiếp nhận mới`);
     }
     // file TB ĐÃ KÝ của thửa đầu (bạn chọn 01/12) phải có trong hàng chờ (trừ khi dòng giấy tờ đã có tập tin) – thiếu thì chờ file, không điền gì
-    const item = await K.bl.fileTB(x, t1);
+    const item = kieuVy ? null : await K.bl.fileTB(x, t1); // (1.22.14) kieuVy
     const noFile = () => K.bl.wait(`chưa có file TB đã ký của thửa ${t1.soThua} tờ ${t1.soTo} (CHUACOGIAY_…_${t1.soTo}_${t1.soThua}-TB_signed.pdf) – thả thư mục TB đã ký vào bảng điền`);
-    if (!item && !(rows[0] && rows[0].uploaded())) throw noFile();
+    if (!kieuVy && !item && !(rows[0] && rows[0].uploaded())) throw noFile(); // (1.22.14) kieuVy
     try {
       sessionStorage.removeItem(F5_KEY); // màn hình đúng TB → đếm lại số lần F5
     } catch (e) {}
@@ -316,6 +318,7 @@
     }
     C.stopIf();
 
+    if (!kieuVy) { // (1.22.14) kieuVy: bỏ mục 4–6
     // 4. Giấy tờ đính kèm: gõ tên vào ô “Tên tài liệu muốn thêm” → nút “+” cạnh ô → bảng thêm dòng (chưa có dòng thì mới thêm)
     cur = C.step(`Giấy tờ đính kèm: thêm dòng “${B.GIAY_TO}”`);
     if (gtRows(K, B.GIAY_TO).length) cur.skip('đã có');
@@ -359,6 +362,7 @@
       cur.ok();
     }
     C.stopIf();
+    } // (1.22.14) hết !kieuVy
 
     // 7. Đọc lại cả màn hình sau khi trang “lắng” – sai / thiếu thì DỪNG, không bấm Lưu hồ sơ
     cur = C.step('Kiểm tra lại trước khi Lưu hồ sơ');
@@ -375,7 +379,9 @@
     if (!p3 || !p3.same) bad.push(`ô “Phường/Xã” đang ${p3 && p3.value ? `là “${p3.value}”` : 'trống'}`);
     if (!okOf(await K.act('hasCellText', { text: B.QUY_TRINH }))) bad.push(`bảng quy trình chưa có “${B.QUY_TRINH}”`);
     const rs = gtRows(K, B.GIAY_TO);
-    if (rs.length !== 1) bad.push(`bảng giấy tờ có ${rs.length} dòng “${B.GIAY_TO}”`);
+    if (kieuVy) { // (1.22.14)
+      if (rs.length) bad.push(`bảng giấy tờ có dòng “${B.GIAY_TO}” (TB này không tải file ở bước 1)`);
+    } else if (rs.length !== 1) bad.push(`bảng giấy tờ có ${rs.length} dòng “${B.GIAY_TO}”`);
     else if (!rs[0].uploaded()) bad.push(`dòng “${B.GIAY_TO}” chưa có tập tin`);
     else if (rs[0].chk && !rs[0].chk.checked) bad.push(`dòng “${B.GIAY_TO}” chưa tích “${MOT_CUA}”`);
     if (await C.topNow()) bad.push('đang có cửa sổ mở trên trang');

@@ -1325,7 +1325,7 @@
   // một dòng của bảng (ảnh 7, 8): ô “Thông tin hồ sơ” có link ✎ số biên nhận (BẪY) – bấm chỗ khác của dòng mới là chọn dòng
   function dongDs(k, d){
     return `<tr data-mock-hs="${k}"><td class="mockDsPlay">▶</td>` +
-      `<td><a href="javascript:;" class="lnkHoSo">✎ ${escH(d.sbn)}</a><div>📍 Phường Việt Yên (Thị xã Việt Yên) ★</div><div>⇄ XA_KH2959. Đăng ký đất đai, tài sản gắn liền với đất, cấp Giấ...</div><div>⏱ Còn 3 ngày - Chuyển trước: 27/11/2026 08:00</div></td>` +
+      `<td><a href="javascript:;" class="lnkHoSo">✎ ${escH(d.sbn)}</a><div>📍 Phường Việt Yên (Thị xã Việt Yên) ★</div><div>⇄ ${escH(d.qt || 'XA_KH2959. Đăng ký đất đai, tài sản gắn liền với đất, cấp Giấ...')}</div><div>⏱ Còn 3 ngày - Chuyển trước: 27/11/2026 08:00</div></td>` +
       `<td><div>Tiếp nhận: ${escH(d.ngayTN)}</div><div>Hẹn trả: <span class="mockHen">03/12/2026 07:00</span></div><div>Trạng thái: ${escH(d.trangThai)}</div></td>` +
       `<td><div>Bước XL: <b>${escH(d.buoc)}</b></div><div>CB chuyển: <b>${escH(d.cb)}</b></div><div>Vào lúc: ${escH(d.vaoLuc)}</div><div>Ghi chú: Không có</div></td>` +
       `<td><div>Người nộp: <b>${escH(d.nguoiNop)}</b></div><div>Thửa đất: <b>${escH(d.thua)}</b></div><div>Địa chỉ: ${escH(d.diaChi)}</div></td></tr>`;
@@ -1561,9 +1561,11 @@
     log('(giả lập: VAI TRÒ LÃNH ĐẠO – ' + ds.length + ' hồ sơ, đăng nhập ' + (window.__mockDung || {}).cv + (o.coTrang ? ', ' + o.coTrang + ' dòng mỗi trang' : '') + ')');
     return ds.map((d) => d.sbn + ' – ' + d.buoc);
   };
-  window.mockLDThem = function(sbn){
+  window.mockLDThem = function(sbn, qt, buoc){
     const L = window.__mockLD;
     const d = ldMoi(sbn || 'KH 2959.07777.' + (400 + L.ds.length) + '.1', L.ds.length);
+    if (qt) d.qt = qt; // (1.22.39) quy trình khác, vd. 'XA_TT9 (Miễn nộp…)', 'TT4_2. (Miền núi…)'
+    if (buoc) d.buoc = buoc;
     d.moi = true;
     L.ds.push(d);
     luuLD();

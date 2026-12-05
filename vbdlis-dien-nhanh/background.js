@@ -319,6 +319,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         sendResponse({ ok: true, frames: await fireSelect2(sender.tab.id, msg.label) });
         return;
       }
+      if (msg.type === 'vbdlis-danhmuc') {
+        // (1.22.18) danh mục Tổ dân phố của trang rỗng → nhờ trang tải lại (page-setter.js, world MAIN)
+        const [r] = await chrome.scripting.executeScript({
+          target: { tabId: sender.tab.id, frameIds: [sender.frameId || 0] },
+          world: 'MAIN',
+          func: vbdlisDanhMuc,
+          args: [Number(msg.xaId) || 0],
+        });
+        sendResponse({ ok: true, result: r && r.result });
+        return;
+      }
       if (msg.type === 'vbdlis-arm-file') {
         // đính kèm file quét: cài móc trong trang (world MAIN) để nút “Tải lên” dùng file tiện ích đã đặt sẵn
         const [r] = await chrome.scripting.executeScript({

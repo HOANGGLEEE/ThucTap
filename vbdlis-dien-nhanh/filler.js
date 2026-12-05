@@ -8,7 +8,8 @@
 // (01/12 – Bắc Lũng) lệnh blClickNear / blRowBtn / blCheckRow / blSelect2Pick / blClearField: bấm nút nhỏ cạnh nhãn, nút / ô tích của một dòng
 // bảng, chọn ô select2 có ô tìm, xóa trắng một ô – không bao giờ bấm nút xóa / hủy / Kết ISO / Chuyển tiếp / Thực thi / Trả hồ sơ.
 (() => {
-  const VERSION = 42;
+  // TĂNG MỖI LẦN SỬA TỆP NÀY: trang chưa F5 còn giữ bộ điền cũ, cùng số là lệnh mới vẫn chạy bằng mã cũ (1.22.16 quên tăng → “+” Chủ hộ vẫn không thấy)
+  const VERSION = 45;
   // cửa sổ chủ sử dụng (cùng mẫu với bảng điền)
   const CHU_WIN = /^((thong tin|them|moi|cap nhat|sua|chi tiet) )*(ca nhan|chu su dung|nguoi su dung|chu so huu)\b/;
   const THUA_WIN = /^((them|moi|thong tin|chi tiet|cap nhat|sua) )*thua dat\b/;
@@ -1280,7 +1281,7 @@
               const ag = buttonsByText(['Đồng ý'], d, []).filter((x) => !x.disabled && isVisible(x));
               if (ag.length === 1) {
                 ag[0].click();
-                return { ...base, ok: true, open: true, title, btn: (ag[0].value || ag[0].textContent || '').replace(/\s+/g, ' ').trim(), agree: true, key, err: DLG_ERR.test(said1) };
+                return { ...base, ok: true, open: true, title, text: raw, btn: (ag[0].value || ag[0].textContent || '').replace(/\s+/g, ' ').trim(), agree: true, key, err: DLG_ERR.test(said1) };
               }
             }
           }
@@ -2090,6 +2091,17 @@
       if (hs.length) return hs;
     }
     const out = new Set();
+    // (1.22.16 – trang thật 03/12) khối có tên vẽ bằng CSS: <div class="fieldset" data-title="Chủ hộ"> (:before { content: attr(data-title) }) –
+    // trên trang không có chữ “Chủ hộ” nào để tìm
+    for (const t of texts) {
+      const n = norm(t);
+      for (const el of sc.root.querySelectorAll('[data-title]')) {
+        if (norm(el.getAttribute('data-title')) !== n || !isVisible(el) || el.closest('#' + PANEL_HOST) || sc.exclude.some((r) => r.contains(el))) continue;
+        if (el.closest(BL_BTN) || el.matches('.modal, [role="dialog"], td, th')) continue;
+        out.add(el);
+      }
+      if (out.size) return [...out];
+    }
     for (const t of texts) {
       const n = norm(t);
       const w = document.createTreeWalker(sc.root, NodeFilter.SHOW_TEXT);
@@ -2389,13 +2401,21 @@
     if (c0 && isWant(c0.text) && !c0.hasAttribute('data-select2-tag')) return { ok: true, same: true, picked: curText(), seen: [] };
     if (sel.disabled) return { ok: false, why: 'ô đang bị khóa' };
     if (sel.multiple) return { ok: false, why: 'ô chọn nhiều – lệnh không hỗ trợ' };
-    const box = s2Box(sel);
+    let box = s2Box(sel);
+    const lim = Number(msg.timeoutMs) > 0 ? Number(msg.timeoutMs) : 8000 * SPEEDK;
+    // (1.22.31 – trang thật 03/12, TB 9191: “danh sách không có mục”, không thấy chữ nào) trang đang xóa mục / dựng lại select2 của ô: chưa có khung, chưa có
+    // mục cần chọn → chờ khung hoặc mục hiện ra, không kết luận vội
+    for (const t0 = Date.now(); !box && sel.isConnected && Date.now() - t0 < lim && ![...sel.options].some((o) => !o.disabled && isWant(o.text)); ) {
+      await sleep(150);
+      box = s2Box(sel);
+    }
+    if (!sel.isConnected) return { ok: false, why: 'trang vừa dựng lại cửa sổ, ô không còn' };
     if (!box) {
       // ô chọn thường (không select2): chọn mục ĐẦU TIÊN đúng chữ, báo input / change như setSelect
       const opts = [...sel.options].filter((o) => !o.disabled);
       const seen = opts.map((o) => o.text.replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 10);
       const o = opts.find((x) => isWant(x.text) && !avoided(x.text) && !x.hasAttribute('data-select2-tag'));
-      if (!o) return { ok: false, seen, why: `danh sách không có mục “${wantList[0]}”` };
+      if (!o) return { ok: false, seen, why: `danh sách không có mục “${wantList[0]}” – ô chưa có khung tìm, ${opts.length} mục` };
       nativeSet(sel, o.value);
       o.selected = true;
       fire(sel, 'input', 'change');
@@ -2404,33 +2424,56 @@
       return isWant(curText()) ? { ok: true, picked: curText(), seen, method: 'ô chọn thường' } : { ok: false, picked: curText(), seen, why: 'trang không giữ lựa chọn' };
     }
     if (box.classList.contains('select2-container--disabled')) return { ok: false, why: 'ô đang bị khóa' };
-    const selEl = box.querySelector('.select2-selection');
-    let d = s2IsOpen(box) ? s2Drop(box) : null;
-    if (!d && selEl) {
-      blMouse(selEl, 'mousedown');
-      blMouse(selEl, 'mouseup');
-      for (const t0 = Date.now(); !d && Date.now() - t0 < 3000 * SPEEDK; ) {
-        await sleep(100);
-        d = s2IsOpen(box) ? s2Drop(box) : null;
+    // (1.22.16) ô “Tổ dân phố” của trang thật: ngừng gõ 0,5 giây là trang đổ lại các mục và DỰNG LẠI cả khung select2 → tìm lại khung mỗi lần đọc
+    const live = () => {
+      const b = s2Box(sel);
+      if (b) box = b;
+      return box;
+    };
+    const openList = async () => {
+      let o = s2IsOpen(live()) ? s2Drop(box) : null;
+      const selEl = box.querySelector('.select2-selection');
+      if (!o && selEl) {
+        blMouse(selEl, 'mousedown');
+        blMouse(selEl, 'mouseup');
+        for (const t0 = Date.now(); !o && Date.now() - t0 < 3000 * SPEEDK; ) {
+          await sleep(100);
+          o = s2IsOpen(live()) ? s2Drop(box) : null;
+        }
       }
-    }
+      return o;
+    };
+    const d = await openList();
     if (!d) return { ok: false, why: `không mở được danh sách chọn của ô “${texts[0]}”` };
-    const lim = Number(msg.timeoutMs) > 0 ? Number(msg.timeoutMs) : 8000 * SPEEDK;
     const sigOf = (its) => its.map((i) => (i.loading ? '…' : '') + i.text).join('\n');
     const sig0 = sigOf(s2Items(d.ul));
     let typedAt = 0;
-    if (q && d.search) {
+    // (1.22.16) mục cần chọn đã nằm sẵn trong danh sách (danh sách ngắn trang nạp sẵn) → chọn luôn, không gõ: gõ là trang dựng lại danh sách
+    const ready = s2Items(d.ul).some((i) => i.pick && isWant(i.text) && !avoided(i.text, i.li));
+    if (q && d.search && !ready) {
       await s2Type(d.search, q);
       typedAt = Date.now();
     }
+    let gone = 0; // lúc thấy danh sách đóng (trang đang dựng lại khung) – chờ 1,5 giây, chưa mở lại thì tự mở một lần
+    let reopened = 0;
     // chờ danh sách “lắng”: hết dòng đang tải, 0,4 giây không đổi; danh sách y như trước khi gõ thì chờ thêm (máy chủ chưa kịp trả)
     const t1 = Date.now();
     let items = [];
     let last = null;
     let lastAt = t1;
     for (;;) {
-      const dn = s2IsOpen(box) ? s2Drop(box) : null;
-      if (!dn) return { ok: false, seen: items.map((i) => i.text).filter(Boolean).slice(0, 10), why: 'danh sách chọn tự đóng khi đang tìm' };
+      let dn = s2IsOpen(live()) ? s2Drop(box) : null;
+      if (!dn) {
+        gone = gone || Date.now();
+        if (Date.now() - gone >= 1500 * SPEEDK && !reopened++) dn = await openList();
+        if (!dn && reopened) return { ok: false, seen: items.map((i) => i.text).filter(Boolean).slice(0, 10), why: 'danh sách chọn tự đóng khi đang tìm' };
+        if (!dn) {
+          await sleep(100);
+          continue;
+        }
+        typedAt = typedAt && Date.now();
+      }
+      gone = 0;
       items = s2Items(dn.ul);
       const sg = sigOf(items);
       if (sg !== last) {
@@ -2439,7 +2482,9 @@
       }
       const loading = items.some((i) => i.loading);
       const fresh = !typedAt || sg !== sig0 || Date.now() - typedAt >= 1500 * SPEEDK;
-      if (items.length && !loading && Date.now() - lastAt >= 400 * SPEEDK && fresh) break;
+      // vừa gõ xong: chờ ít nhất 0,9 giây (trang đổ lại danh sách sau 0,5 giây – chọn sớm hơn là bị xóa mất)
+      // (1.22.31) chỉ toàn dòng trống chữ = trang chưa đổ xong → chờ tiếp
+      if (items.some((i) => i.text) && !loading && Date.now() - lastAt >= 400 * SPEEDK && fresh && (!typedAt || Date.now() - typedAt >= 900)) break;
       if (Date.now() - t1 > lim) {
         await s2Close(box);
         const seen = items.map((i) => i.text).filter(Boolean).slice(0, 10);
@@ -2460,11 +2505,11 @@
     blMouse(hit.li, 'mousedown');
     blMouse(hit.li, 'mouseup');
     for (const t2 = Date.now(); !done() && Date.now() - t2 < 2000 * SPEEDK; ) await sleep(100);
-    if (!done() && hit.li.isConnected && s2IsOpen(box)) {
+    if (!done() && hit.li.isConnected && s2IsOpen(live())) {
       blMouse(hit.li, 'click');
       for (const t2 = Date.now(); !done() && Date.now() - t2 < 2000 * SPEEDK; ) await sleep(100);
     }
-    if (s2IsOpen(box)) await s2Close(box);
+    if (s2IsOpen(live())) await s2Close(box);
     // đọc lại: ô chọn gốc + chữ select2 đang hiện (bỏ nút × và chữ gợi ý)
     const got = curText();
     const r = box.querySelector('.select2-selection__rendered');

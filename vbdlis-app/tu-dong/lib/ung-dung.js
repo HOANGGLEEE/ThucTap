@@ -2,10 +2,10 @@
 // Lõi app VBDLIS Tự Động: cài đặt, dữ liệu TB + trạng thái từng TB (lưu lại → mở lại app vẫn chạy tiếp), các luồng Chrome,
 // lệnh từ bảng điều khiển, vòng chạy song song: hàng chờ TB dùng chung – luồng nào rảnh thì nhận TB tiếp theo;
 // tạm dừng / dừng an toàn (làm xong TB đang dở) / cầu dao (quá N lỗi liên tiếp thì nghỉ ít phút rồi TỰ chạy tiếp); ước tính giờ còn lại.
-// Đăng nhập, captcha, mật khẩu: KHÔNG tự làm – luồng gặp thì chờ bạn làm trong cửa sổ Chrome của luồng đó rồi chạy tiếp.
+// CAPTCHA kéo hình: bộ xử lý riêng theo luồng; đăng nhập, mật khẩu và CAPTCHA khác vẫn chờ bạn.
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawn } = require('node:child_process');
+const { spawn, execFile } = require('node:child_process');
 const os = require('node:os');
 const { P, damBaoThuMuc, docJson, ghiJson } = require('./duong-dan');
 const { NhatKy } = require('./nhat-ky');
@@ -21,13 +21,16 @@ const { chayBang, kiemPhienChung, bangChung, coFileMoi, CHUA_KY } = require('./q
 const { TI_LE, KET } = require('./quy-trinh/chong-dung');
 const { trangGiaLapBl } = require('./quy-trinh/bien-the-bl');
 const { giuMayThuc } = require('./giu-may');
+const matKhau = require('./mat-khau'); // [app] 06.12-11
 const { TienDo, hienLuc } = require('./tien-do');
 const baoMay = require('./bao-may');
 const capNhat = require('./cap-nhat');
+const { CapNhatGithub } = require('./cap-nhat-github'); // [app] 06.12-14 máy khác tự cập nhật qua GitHub
 const Buoc = require('./buoc');
 const { dauCua, hoanTrung } = require('./quy-trinh/bac-lung');
 const { taoXlsx } = require('./ghi-xlsx');
 const { taoBaoCao } = require('./bao-cao');
+const { QuanLyCaptcha } = require('./captcha');
 // [app] 04.12-7: lý do ⏸ mà chỉ bạn sửa được trên VBDLIS – không tự bỏ tạm hoãn / thử lại
 const CAN_BAN_SUA = /VBDLIS không cho Kết ISO|Xóa tập tin không thành công|tiện ích không xóa lần nữa/u;
 
@@ -62,6 +65,84 @@ const VUONG_CUA_VY = /đứng ở “cửa sổ “(Thông tin (thửa đất|c�
 const loaiVuong = (ly) => (/người máy/u.test(ly) ? 'cap' : /Kết ISO/u.test(ly) ? 'iso' : /pháp lý/u.test(ly) ? 'pl' : /Chọn người/u.test(ly) ? 'cn' : /Quy trình xử lý/u.test(ly) ? 'qt' : 'th');
 const KET_THUA_27 = /cửa sổ thửa chưa đóng|cửa sổ thửa \S+ chưa đóng|đã bấm Lưu mục này \d+ lần mà đơn vẫn chưa có|đứng ở “cửa sổ “Thông tin thửa đất””|đã bấm Lưu thửa này \d+ lần mà bảng vẫn chưa có/u;
 const KET_THUA_CU = /cửa sổ thửa chưa đóng|cửa sổ thửa \S+ chưa đóng|đã bấm Lưu mục này \d+ lần mà đơn vẫn chưa có|đứng ở “cửa sổ “Thông tin thửa đất””/u;
+
+// [app] 06.12-10 (bạn: “Làm 1, 2, 3” – ý 3): TB ⏸ gom theo lý do trên bảng điều khiển. lai = nhóm được “Làm tiếp cả nhóm” (vướng một bước / cửa sổ chậm /
+// captcha quá giờ). Nhóm chờ bạn quyết thì không có nút: VBDLIS chặn (bản cũ chưa ký số…), đã bấm mà chưa rõ (bấm lại hàng loạt có thể làm hai lần), thửa
+// đã tồn tại (app tự xử lý khi bấm Chạy: chuyển lãnh đạo, Kết ISO “Không giải quyết”), bạn tự ⏸
+const NHOM_HOAN = {
+  'cua-so': { ten: 'Cửa sổ VBDLIS chậm, chưa đóng', giai: 'VBDLIS chậm nên cửa sổ chưa đóng / chưa hiện kịp. Làm tiếp = làm từ chỗ dở', lai: true },
+  vuong: { ten: 'Vướng ở một bước', giai: '🤖 vướng ở một bước (xem cột “Việc đang dở, vấn đề”). Làm tiếp = làm từ chỗ dở, giữ phần đã làm', lai: true },
+  captcha: { ten: 'Chờ “không phải người máy” quá lâu', giai: 'Ô xác nhận không phải người máy hiện quá lâu. Làm tiếp = làm lại bước đó', lai: true },
+  'chua-ro': { ten: 'Đã bấm mà chưa rõ kết quả', giai: 'Xem từng TB trên VBDLIS rồi bấm Làm tiếp ở TB đó (bấm hàng loạt có thể làm hai lần)', lai: false },
+  'chua-ky': { ten: 'VBDLIS chặn – cần bạn sửa', giai: 'Bản cũ chưa ký số không xóa được, hoặc VBDLIS không cho Kết ISO. Sửa trên VBDLIS rồi Làm tiếp từng TB', lai: false },
+  'ton-tai': { ten: 'Thửa đã tồn tại', giai: 'Mọi thửa VBDLIS báo đã tồn tại – bấm Chạy là app tự làm: chuyển lãnh đạo, Kết ISO “Không giải quyết”', lai: false },
+  ban: { ten: 'Bạn tạm hoãn', giai: 'Bạn đã đổi sang Tạm hoãn hoặc bấm “Dừng TB này”', lai: false },
+  khac: { ten: 'Lý do khác', giai: 'Xem từng TB', lai: false },
+};
+// [app] 06.12-10 (ý 1): chỉ còn luồng Lãnh đạo chạy, không còn TB nào để làm, bao nhiêu phút liền như vậy thì coi là xong việc. Dài hơn 10 phút: TB 🤖 tự ⏸
+// được app tự thử lại 10 phút sau (_laiVuongVy, _laiChuaRoVy, _laiTraCu) – thử lại thì TB vào hàng chờ, đếm lại từ đầu
+const YEN_PHUT = 15;
+const TAT_MAY_GIAY = 60;
+// [app] 06.12-12 (bạn: “app hẳn như các app khác”): cửa sổ riêng của app = “VBDLIS Tự Động.exe” + WebView2 (tu-dong\webview2)
+const VO_EXE = path.resolve(__dirname, '..', '..', 'VBDLIS Tự Động.exe');
+const VO_DLL = path.resolve(__dirname, '..', 'webview2', 'Microsoft.Web.WebView2.WinForms.dll');
+
+// [app] 06.12-11 (bạn: “web nó hay đăng xuất tài khoản của tôi ra tôi muốn là app tự điền tài khoản mật khẩu”): trang đăng nhập VBDLIS. Chỉ điền khi
+// cửa sổ đúng ở trang này (không bao giờ gõ mật khẩu vào trang khác)
+const DN_HOST = 'authen.mplis.gov.vn';
+// đọc trang đăng nhập: đúng trang chưa, có ô tên + ô mật khẩu + nút Đăng nhập không, VBDLIS đang báo lỗi gì, bảng chọn ảnh của reCAPTCHA có đang hiện không
+const DN_DOC = (host) => {
+  const thay = (el) => {
+    if (!el || !el.getClientRects().length) return false;
+    const s = getComputedStyle(el);
+    if (s.visibility === 'hidden' || s.display === 'none') return false;
+    const r = el.getBoundingClientRect();
+    return r.bottom > 0 && r.right > 0;
+  };
+  const pw = [...document.querySelectorAll('input[type=password]')].find(thay);
+  const khung = pw ? pw.closest('form') || document.body : null;
+  const ten = khung && [...khung.querySelectorAll('input')].find((i) => i !== pw && /^(text|email|)$/.test(i.type) && thay(i));
+  const nut = khung && ([...khung.querySelectorAll('button, input[type=submit]')].find((x) => thay(x) && /đăng nhập/i.test(x.textContent || x.value || ''))
+    || [...khung.querySelectorAll('button[type=submit], input[type=submit]')].find(thay));
+  const loi = [...document.querySelectorAll('body *')]
+    .filter((e) => !e.children.length && !e.closest('label, a, button, script, style') && thay(e))
+    .map((e) => (e.textContent || '').trim())
+    .find((t) => t.length < 200 && /(mật khẩu|tài khoản|tên đăng nhập)[^.]{0,40}(sai|không đúng|không chính xác|không hợp lệ)|(sai|không đúng|không chính xác)[^.]{0,30}(mật khẩu|tài khoản)|(bị|tạm|đã) kho[áa]/i.test(t)) || '';
+  const anh = [...document.querySelectorAll('iframe')].some((f) => /recaptcha\/(api2|enterprise)\/bframe/.test(f.src || '') && thay(f) && f.getBoundingClientRect().width > 100 && f.getBoundingClientRect().height > 100);
+  // [app] 06.12-13: sau khi tên + mật khẩu đúng VBDLIS có thể hỏi “Xác thực hai bước” (mã Google Authenticator) – không còn ô mật khẩu
+  const hai = !pw && /xác thực hai bước|google authenticator|mã xác thực/i.test(document.body ? document.body.innerText || '' : '');
+  return { dung: location.hostname === host, form: !!(pw && ten && nut), loi, anh, hai };
+};
+// chọn ô tên / ô mật khẩu (bôi đen chữ cũ – chữ gõ vào thay chữ cũ)
+const DN_CHON = (loai) => {
+  const pw = [...document.querySelectorAll('input[type=password]')].find((i) => i.getClientRects().length);
+  const khung = pw ? pw.closest('form') || document.body : null;
+  const el = loai === 'mk' ? pw : khung && [...khung.querySelectorAll('input')].find((i) => i !== pw && /^(text|email|)$/.test(i.type) && i.getClientRects().length);
+  if (!el) return false;
+  el.focus();
+  el.select();
+  return document.activeElement === el;
+};
+// hai ô đã nhận đúng chữ chưa (mật khẩu: chỉ so độ dài, không đọc ra)
+const DN_DA_DIEN = (ten, n) => {
+  const pw = [...document.querySelectorAll('input[type=password]')].find((i) => i.getClientRects().length);
+  const khung = pw ? pw.closest('form') || document.body : null;
+  const el = khung && [...khung.querySelectorAll('input')].find((i) => i !== pw && /^(text|email|)$/.test(i.type) && i.getClientRects().length);
+  return { ten: !!el && el.value === ten, mk: !!pw && pw.value.length === n };
+};
+// tích “Ghi nhớ đăng nhập” rồi bấm Đăng nhập
+const DN_BAM = () => {
+  const pw = [...document.querySelectorAll('input[type=password]')].find((i) => i.getClientRects().length);
+  const khung = pw ? pw.closest('form') || document.body : null;
+  if (!khung) return false;
+  const nho = khung.querySelector('input[type=checkbox]');
+  if (nho && !nho.checked) nho.click();
+  const nut = [...khung.querySelectorAll('button, input[type=submit]')].find((x) => x.getClientRects().length && /đăng nhập/i.test(x.textContent || x.value || ''))
+    || khung.querySelector('button[type=submit], input[type=submit]');
+  if (!nut) return false;
+  nut.click();
+  return true;
+};
 
 // [app] 04.12-2 (bạn 04/12: “tôi muốn xem file đã tải lên app hay chưa chứ không phải xem trên web”): mỗi file của TB đã tải lên VBDLIS chưa – theo dấu
 // blUp { tên file: { at, dong: [dòng], b } } bộ máy ghi lúc tải xong; đã lưu = sau lúc tải, Giấy tờ đính kèm / Lưu kho đã lưu (bl4gt / bl4lk), hồ sơ tiếp
@@ -205,7 +286,7 @@ class UngDung {
     damBaoThuMuc();
     this.nk = new NhatKy();
     this.caiDat = Object.assign(
-      { cheDo: 'that', nguongCauDao: 5, choToiDaGiay: 90, donVi: 'bl', xacNhan: false, baoMay: !process.env.VBDLIS_APP_GOC }, // xacNhan: hỏi trước các nút quan trọng – mặc định TẮT (02/12 – bạn: “tôi muốn tự động không dừng lại chỗ nào”)
+      { cheDo: 'that', nguongCauDao: 5, choToiDaGiay: 90, donVi: 'bl', xacNhan: false, captchaTuDong: true, baoMay: !process.env.VBDLIS_APP_GOC }, // xacNhan: hỏi trước các nút quan trọng – mặc định TẮT (02/12 – bạn: “tôi muốn tự động không dừng lại chỗ nào”)
       docJson(P.CAI_DAT, {})
     );
     this._chuyenCaiDat();
@@ -218,11 +299,22 @@ class UngDung {
     this.ban = capNhat.docBan() || { ban: '', noiDung: '' }; // bản mã đang chạy
     this.moLuc = Date.now();
     this.cn = { moi: null, xetLuc: 0, dang: false, ngay: false, chayTiep: false }; // bản mới trên máy (xem _xetBanMoi)
+    this.gh = new CapNhatGithub({ nk: this.nk, banDangChay: () => this.ban.ban, doi: () => this.phatAnh() }); // [app] 06.12-14 (xem _xetGithub)
     this.soLenh = 0;
     this.lenhCuoi = Date.now();
     this.cum = new Map(); // số TB → cụm cùng người
     this.chuCum = new Map(); // cụm → luồng đang giữ (trong một lượt chạy)
     this.nk.on('dong', () => this.phatAnh());
+    this.captcha = new QuanLyCaptcha({
+      choPhepUrl: (url) => this._choPhepCaptcha(url),
+      onTrangThai: (key, status) => {
+        const [dv, ten] = String(key).split(':');
+        const L = this.luongDv[dv]?.get(ten);
+        if (!L) return;
+        L.captcha = status;
+        this.phatAnh();
+      },
+    });
   }
 
   // cài đặt riêng từng đơn vị: caiDat.dv.vy / .bl (bản cũ chỉ có Bắc Lũng, ghi thẳng ở ngoài → chuyển vào)
@@ -290,6 +382,29 @@ class UngDung {
     return URL_THAT;
   }
 
+  // Chỉ xử lý CAPTCHA trong trang công việc đã được app gắn; không mở/chọn tab khác.
+  _choPhepCaptcha(url) {
+    try {
+      const u = new URL(url);
+      if (u.username || u.password) return false;
+      if (this.caiDat.cheDo === 'thu') {
+        return !!this.may?.cong && u.origin === `http://127.0.0.1:${this.may.cong}` && u.pathname.startsWith('/gia-lap/');
+      }
+      return u.origin === new URL(URL_THAT).origin;
+    } catch { return false; }
+  }
+
+  async _dongBoCaptcha() {
+    if (!this.captcha) return;
+    const enabled = this.caiDat.captchaTuDong !== false;
+    const active = !!this.dk.dangChay && !this.dk.tamDung && !this.dk.dungNgay && !this.thoat;
+    const items = this.luong.filter((L) => L.dt?.trang && !L.dt.trang.dong).map((L) => ({
+      key: L.captchaKey || `${this.caiDat.donVi}:${L.ten}`, trang: L.dt.trang, enabled,
+      active: active && !!L.chay && !L.nghi && !L.bo,
+    }));
+    await this.captcha.capNhat(items);
+  }
+
   _taoLuong() {
     const n = Math.max(1, Math.min(LUONG_TOI_DA, parseInt(this.cd.soLuong, 10) || 1));
     const kho = this.luongDv[this.caiDat.donVi] || (this.luongDv[this.caiDat.donVi] = new Map());
@@ -297,6 +412,7 @@ class UngDung {
       const ten = 'L' + (i + 1);
       const l = kho.get(ten) || { ten, trangThai: 'chua-mo', cong: '', taiKhoan: '', tb: '', buoc: '', ghiChu: '', dangNhap: false };
       kho.set(ten, l);
+      l.captchaKey = `${this.caiDat.donVi}:${ten}`;
       l.dt = l.dt || new Luong(ten, { hoSo: this.dv.hoSo(ten) });
       l.dt.url = this.urlLamViec();
       l.bo = false;
@@ -342,11 +458,14 @@ class UngDung {
     // kiểm phiên định kỳ khi đang rảnh (bạn vừa đăng nhập thì bảng tự cập nhật); cập nhật giờ khi đang chạy
     this._nhip = setInterval(() => {
       if (this.dk.dangChay) this.phatAnh();
+      this._dongBoCaptcha().catch(() => {}); // mỗi bộ xử lý tự báo lỗi ở dòng trạng thái của luồng
       this._tuChayTiep();
+      this._xetXongViec(); // [app] 06.12-10
       // đang chạy: luồng chưa chạy (vừa mở / vừa đăng nhập) cũng được kiểm → vào làm cùng
       if (Date.now() - (this._kiemCuoi || 0) > (this.dk.dangChay ? 6000 : 15000)) this.kiemPhien().then(() => this._luongVaoMuon()).catch(() => {});
       this._tuThoatNeuRanh();
       this._xetBanMoi();
+      this._xetGithub();
     }, 1000);
   }
 
@@ -366,7 +485,7 @@ class UngDung {
       this.nk.tin(`Có bản app mới ${m.ban}${this.dk.dangChay ? ' – hết lượt chạy này thì app tự khởi động lại (bấm “Cập nhật ngay” để đổi luôn)' : ' – app sắp tự khởi động lại'}`);
       this.phatAnh();
     }
-    const ban = () => this.thoat || this.dk.dangChay || this._dangBatDau || (!c.ngay && (this.soLenh > 0 || Date.now() - this.lenhCuoi < 20000));
+    const ban = () => this.thoat || this.dk.dangChay || this._dangBatDau || !!this.tatMay || (!c.ngay && (this.soLenh > 0 || Date.now() - this.lenhCuoi < 20000));
     if (ban() || (c.hong === m.ban && Date.now() < c.thuLai)) return; // bản vừa nạp thử bị lỗi: 2 phút sau thử lại; số bản khác thì thử ngay
     c.dang = true;
     capNhat.kiemMa().then((loi) => {
@@ -384,12 +503,30 @@ class UngDung {
     }).catch((e) => { c.dang = false; c.xetLuc = Date.now() + 120000; this.nk.baoLoi('Chưa tự cập nhật được: ' + e.message); });
   }
 
+  // [app] 06.12-14 tự cập nhật qua GitHub (máy khác – máy nguồn có .git thì tắt, xem cap-nhat-github.js): tới giờ thì kiểm; bản đã tải + chạy thử
+  // được thì lúc app rảnh (như _xetBanMoi: không chạy, bạn không thao tác 20 giây, không đếm ngược tắt máy; bấm “Cập nhật ngay” thì không chờ 20 giây)
+  // thay tệp, phien-ban.json ghi sau cùng → _xetBanMoi thấy bản mới → khởi động lại
+  _xetGithub() {
+    const g = this.gh;
+    const c = this.cn;
+    if (!g.bat || this.thoat) return;
+    g.nhip();
+    if (!g.san || g.dang || g.dangThay || c.moi || c.dang) return;
+    if (this.dk.dangChay || this._dangBatDau || this.tatMay || (!c.ngay && (this.soLenh > 0 || Date.now() - this.lenhCuoi < 20000))) return;
+    if (g.thay()) { c.xetLuc = 0; return; }
+    if (c.ngay) { // thay hỏng (đã trả lại bản cũ) sau khi bạn bấm Cập nhật ngay: chạy tiếp lượt vừa dừng
+      if (c.chayTiep) this.batDauChay().catch((e) => this.nk.baoLoi(e.message));
+      Object.assign(c, { ngay: false, chayTiep: false });
+    }
+  }
+
   // bạn bấm “Cập nhật ngay”. Đang chạy: dừng an toàn (làm xong bước đang dở) → khởi động lại → tự chạy tiếp
   async capNhatNgay() {
     const c = this.cn;
-    if (!c.moi) throw new Error('Chưa có bản mới.');
+    const gh = !c.moi && this.gh.san; // [app] 06.12-14 bản tải từ GitHub, chưa thay tệp (đã chạy thử lúc tải)
+    if (!c.moi && !gh) throw new Error('Chưa có bản mới.');
     if (c.ngay) return;
-    const loi = await capNhat.kiemMa(); // mã mới hỏng thì không dừng lượt đang chạy
+    const loi = gh ? '' : await capNhat.kiemMa(); // mã mới hỏng thì không dừng lượt đang chạy
     if (loi) throw new Error('Bản mới chưa nạp được, app vẫn dùng bản đang chạy: ' + loi);
     c.ngay = true;
     if (this.dk.dangChay) {
@@ -544,6 +681,7 @@ class UngDung {
     const phut = NGHI_PHUT[Math.min(d.lanNghi, NGHI_PHUT.length - 1)];
     d.lanNghi++;
     d.tamDung = true;
+    this.captcha.dung().catch(() => {});
     d.tuTiep = Date.now() + phut * 60000 * TI_LE;
     this.nk.baoLoi(`${cau} – mọi luồng nghỉ ${phut} phút, tự chạy tiếp lúc ${thoiDiem(new Date(d.tuTiep)).slice(11, 16)} (muốn chạy ngay: ▶ Tiếp tục).`, ng);
     this.bao(`Nghỉ ${phut} phút rồi tự chạy tiếp – ${this.dv.ten}`, cau, { the: 'nghi' });
@@ -618,7 +756,29 @@ class UngDung {
     if (Date.now() - this._ranhTu > 5 * 60 * 1000) this.thoatApp('không còn cửa sổ bảng điều khiển nào mở, không chạy gì');
   }
 
+  // [app] 06.12-12: có cửa sổ app riêng (exe + WebView2) thì dùng nó; exe báo máy không dùng được WebView2 (lệnh moBang chrome) → Chrome như cũ
+  _coVo() { return !this._khongVo && fs.existsSync(VO_EXE) && fs.existsSync(VO_DLL); }
+
   moBang() {
+    if (this._coVo()) {
+      // exe --hien: cửa sổ app đang mở thì đưa lên, chưa mở thì mở (exe không mở thêm app). Gọi 3 lần trong 30 giây mà vẫn gọi → coi như
+      // cửa sổ app không hiện được, dùng Chrome (tránh vòng gọi nhau)
+      const luc = Date.now();
+      this._voLan = (this._voLan || []).filter((t) => luc - t < 30000);
+      if (this._voLan.length < 3) {
+        this._voLan.push(luc);
+        const p = spawn(VO_EXE, ['--hien'], { cwd: path.dirname(VO_EXE), detached: true, stdio: 'ignore' });
+        p.on('error', (e) => {
+          this._khongVo = true;
+          this.nk.canh(`Không mở được cửa sổ app (${e.message}) – bảng điều khiển mở bằng Chrome như cũ`);
+          this.moBang();
+        });
+        p.unref();
+        return;
+      }
+      this._khongVo = true;
+      this.nk.canh('Cửa sổ app không hiện được – bảng điều khiển mở bằng Chrome như cũ');
+    }
     const td = timTrinhDuyet();
     if (!td) return this.nk.baoLoi('Máy chưa có Chrome / Edge để mở bảng điều khiển');
     spawn(td.exe, [`--user-data-dir=${P.BANG}`, `--app=${this.may.diaChi()}`, '--window-size=1500,960', '--no-first-run', '--no-default-browser-check'], { detached: true, stdio: 'ignore' }).unref();
@@ -955,6 +1115,9 @@ class UngDung {
         L.taiKhoan = kq.taiKhoan || '';
         L.trangThai = L.loiDung ? 'loi' : kq.dangNhap ? 'san-sang' : 'chua-dang-nhap';
         if (!L.loiDung) L.ghiChu = kq.ghiChu || '';
+        if (!L.loiDung && L.dnHai && Date.now() - L.dnHai < 90000 && /trang đăng nhập/.test(L.ghiChu)) L.ghiChu = 'VBDLIS hỏi mã xác thực hai bước – nhập mã Google Authenticator trong cửa sổ này'; // [app] 06.12-13
+        // [app] 06.12-11: đang ở trang đăng nhập mà bạn đã lưu mật khẩu → tự đăng nhập (không chờ), xong kiểm lại
+        if (!kq.dangNhap && /trang đăng nhập/.test(kq.ghiChu || '')) this._tuDangNhap(L, trang).then((ok) => ok && setTimeout(() => this.kiemPhien().catch(() => {}), 3000)).catch(() => {});
         if (kq.dangNhap && this.caiDat.cheDo !== 'thu') {
           // hai tab VBDLIS trong cùng cửa sổ: trang đá văng phiên của nhau
           const { targetInfos } = await L.dt.cdp.send('Target.getTargets');
@@ -1007,9 +1170,187 @@ class UngDung {
     await trang.dua_len_truoc();
   }
 
+  // [app] 06.12-11 (bạn: “web nó hay đăng xuất tài khoản của tôi ra tôi muốn là app tự điền tài khoản mật khẩu”): cửa sổ của luồng ở trang đăng nhập
+  // VBDLIS mà bạn đã lưu mật khẩu cho vai trò của luồng (chuyên viên / lãnh đạo) → điền tên đăng nhập (Cài đặt) + mật khẩu, tích “Ghi nhớ đăng nhập”, bấm
+  // Đăng nhập. Trang có Google reCAPTCHA: thường tự qua; hiện bảng chọn ảnh thì app chờ bạn (không tự làm). Một tài khoản mỗi lúc chỉ một luồng
+  // đăng nhập, mỗi luồng tối đa 1 lần / 45 giây. VBDLIS báo sai mật khẩu / tài khoản bị khoá → thôi hẳn với tài khoản đó tới khi bạn lưu lại mật khẩu;
+  // 3 lần liền chưa vào được (lỗi app không đọc ra) → thôi, báo bạn, sau đó 1 giờ thử 1 lần (đăng nhập sai nhiều lần có thể bị khoá tài khoản).
+  // Chế độ Thử không dùng. true = đã vào được VBDLIS
+  // [app] 06.12-13 (VBDLIS thật 06/12 17:58: mật khẩu đúng, VBDLIS hỏi tiếp “Xác thực hai bước” – app đếm nhầm thành 3 lần hỏng): màn hình mã
+  // xác thực (Google Authenticator) → không tính là hỏng (tên + mật khẩu đã đúng), báo bạn nhập mã trong cửa sổ luồng (10 phút một lần mỗi tài khoản),
+  // đưa cửa sổ lên. App không nhập mã. Đọc trang tối đa 5 giây / lần mỗi luồng
+  async _tuDangNhap(L, trang) {
+    const vt = L.vaiTro === 'ld' ? 'ld' : 'cv';
+    const ten = String(this.cd[vt] || '').trim();
+    const ma = (this.cd.mk || {})[vt];
+    if (!ten || !ma || this.thoat || this.caiDat.cheDo !== 'that') return false;
+    this.dnSai = this.dnSai || {};
+    this.dnHong = this.dnHong || {};
+    this.dnKhoa = this.dnKhoa || {};
+    if (this.dnSai[vt]) return false; // sai mật khẩu: chờ bạn lưu lại
+    const ng = { luong: L.ten };
+    const luc = Date.now();
+    if (L.dnCuoi && luc - L.dnCuoi < 45000) return false;
+    if (L.dnDoc && luc - L.dnDoc < 5000) return false;
+    L.dnDoc = luc;
+    const sai = (loi) => {
+      this.dnSai[vt] = loi;
+      this.nk.baoLoi(`VBDLIS báo “${loi}” khi app tự đăng nhập ${ten} – app thôi tự đăng nhập tài khoản này; lưu lại mật khẩu đúng ở Cài đặt`, ng);
+      this.bao(`Tự đăng nhập không được – ${this.dv.ten}`, `VBDLIS báo: ${loi}. Lưu lại mật khẩu đúng ở trang Cài đặt của app`, { the: 'dn-sai' });
+      this.phatAnh();
+    };
+    const choBan = () => {
+      if (L.dnAnh && luc - L.dnAnh < 5 * 60000) return;
+      L.dnAnh = luc;
+      this.nk.canh('VBDLIS cần bạn xác nhận “không phải người máy” lúc đăng nhập – làm trong cửa sổ này, app chạy tiếp', ng);
+      this.bao(`${L.ten} cần bạn – ${this.dv.ten}`, 'VBDLIS cần bạn xác nhận lúc đăng nhập', { the: 'dn-' + L.ten });
+      this.hienLuong(L.ten).catch(() => {});
+    };
+    const choMa = () => {
+      L.dnHai = Date.now();
+      delete this.dnHong[vt]; // tới được bước này = tên + mật khẩu đúng
+      this.dnMa = this.dnMa || {};
+      if (this.dnMa[vt] && Date.now() - this.dnMa[vt] < 10 * 60000) return;
+      this.dnMa[vt] = Date.now();
+      this.nk.canh(`VBDLIS hỏi mã xác thực hai bước (Google Authenticator) – bạn nhập mã trong cửa sổ luồng ${L.ten} (luồng nào hỏi thì nhập ở luồng đó); tích “Ghi nhớ thiết bị trong 24 giờ” thì 24 giờ đó VBDLIS không hỏi lại, app tự đăng nhập lại được`, ng);
+      this.bao(`Cần mã xác thực – ${this.dv.ten}`, `VBDLIS hỏi mã Google Authenticator ở ${L.ten} – nhập mã trong cửa sổ của luồng`, { the: 'dn-ma' });
+      this.hienLuong(L.ten).catch(() => {});
+      this.phatAnh();
+    };
+    let f = null;
+    try {
+      trang = trang || (await L.dt.layTrang());
+      f = await trang.chay(DN_DOC, [DN_HOST], { thoiGian: 5000 });
+    } catch { return false; }
+    if (!f || !f.dung) return false;
+    if (f.hai) { choMa(); return false; }
+    if (!f.form) return false;
+    if (f.anh) { choBan(); return false; }
+    const hong = this.dnHong[vt];
+    if (hong && hong.n >= 3 && Date.now() - hong.luc < 60 * 60000) return false;
+    if (this.dnKhoa[vt] || this.dnSai[vt]) return false; // luồng khác đang đăng nhập tài khoản này
+    let daBam = false, xong = false, cho = false;
+    this.dnKhoa[vt] = L.ten;
+    try {
+      if (f.loi && hong) { sai(f.loi); return false; } // lỗi còn trên trang sau lần app điền
+      const mk = await matKhau.giaiMa(ma);
+      if (!mk) return false;
+      L.dnCuoi = Date.now();
+      daBam = true;
+      this.nk.tin(`VBDLIS đã đăng xuất – tự đăng nhập lại tài khoản ${ten}`, ng);
+      for (const [loai, chu] of [['ten', ten], ['mk', mk]]) {
+        if (!(await trang.chay(DN_CHON, [loai], { thoiGian: 5000 }))) throw new Error(`không chọn được ô ${loai === 'mk' ? 'Mật khẩu' : 'Tên đăng nhập'}`);
+        await trang.send('Input.insertText', { text: chu }, 5000);
+      }
+      const v = await trang.chay(DN_DA_DIEN, [ten, mk.length], { thoiGian: 5000 });
+      if (!v || !v.ten || !v.mk) throw new Error('điền xong mà ô chưa nhận chữ');
+      if (!(await trang.chay(DN_BAM, [], { thoiGian: 5000 }))) throw new Error('không thấy nút Đăng nhập');
+      // chờ rời trang đăng nhập (tối đa 25 giây)
+      for (let i = 0; i < 50 && !this.thoat; i++) {
+        await ngu(500);
+        const h = await trang.chay(() => location.hostname, [], { thoiGian: 3000 }).catch(() => '');
+        if (!h) continue; // đang chuyển trang
+        if (h !== DN_HOST) {
+          xong = true;
+          delete this.dnHong[vt];
+          this.nk.tin(`Đã tự đăng nhập lại (${ten})`, ng);
+          this.phatAnh();
+          return true;
+        }
+        const g = await trang.chay(DN_DOC, [DN_HOST], { thoiGian: 3000 }).catch(() => null);
+        if (g && g.hai) {
+          cho = true;
+          this.nk.tin(`Đã điền đúng tên + mật khẩu (${ten}) – VBDLIS hỏi tiếp mã xác thực hai bước`, ng);
+          choMa();
+          return false;
+        }
+        if (g && g.loi) { sai(g.loi); return false; }
+        if (g && g.anh) { cho = true; choBan(); return false; }
+      }
+      this.nk.canh('Đã điền và bấm Đăng nhập mà 25 giây chưa vào được VBDLIS – lát nữa app thử lại', ng);
+      return false;
+    } catch (e) {
+      this.nk.canh('Chưa tự đăng nhập được: ' + e.message, ng);
+      return false;
+    } finally {
+      delete this.dnKhoa[vt];
+      if (daBam && !xong && !cho && !this.dnSai[vt]) {
+        const n = ((this.dnHong[vt] || {}).n || 0) + 1;
+        this.dnHong[vt] = { n, luc: Date.now() };
+        if (n >= 3) {
+          this.nk.canh(`Tự đăng nhập ${n} lần liền chưa vào được VBDLIS (${ten}) – app thôi, 1 giờ nữa thử lại 1 lần; bạn đăng nhập tay trong cửa sổ luồng, hoặc lưu lại mật khẩu ở Cài đặt để app thử ngay`, ng);
+          this.bao(`${L.ten} cần bạn đăng nhập – ${this.dv.ten}`, `Tự đăng nhập ${n} lần liền chưa vào được VBDLIS – đăng nhập tay trong cửa sổ của luồng này`, { the: 'dn-' + L.ten });
+          this.phatAnh();
+        }
+      }
+    }
+  }
+
+  // [app] 06.12-11: lưu / xoá mật khẩu VBDLIS của tài khoản chuyên viên / lãnh đạo (mã hoá bằng Windows, xem lib/mat-khau.js)
+  async luuMatKhau(vaiTro, mk) {
+    const vt = vaiTro === 'ld' ? 'ld' : vaiTro === 'cv' ? 'cv' : '';
+    if (!vt) throw new Error('vai trò không hợp lệ');
+    mk = String(mk || '');
+    if (mk.length > 200) throw new Error('mật khẩu quá dài');
+    const cd = this.cd;
+    const mkCu = { ...(cd.mk || {}) };
+    if (!mk) delete mkCu[vt];
+    else {
+      if (!String(cd[vt] || '').trim()) throw new Error(`Chưa có tên đăng nhập ${vt === 'ld' ? 'lãnh đạo' : 'chuyên viên'} – gõ tên đăng nhập rồi bấm “Lưu cài đặt” trước.`);
+      mkCu[vt] = await matKhau.maHoa(mk);
+    }
+    cd.mk = mkCu;
+    this.luuCaiDat();
+    if (this.dnSai) delete this.dnSai[vt];
+    if (this.dnHong) delete this.dnHong[vt];
+    for (const L of this.luong) if ((L.vaiTro === 'ld' ? 'ld' : 'cv') === vt) L.dnCuoi = 0;
+    this.nk.tin(mk ? `Đã lưu mật khẩu ${vt === 'ld' ? 'lãnh đạo' : 'chuyên viên'} (mã hoá) – VBDLIS đăng xuất thì app tự đăng nhập lại` : `Đã xoá mật khẩu ${vt === 'ld' ? 'lãnh đạo' : 'chuyên viên'} – app thôi tự đăng nhập tài khoản này`);
+    this.phatAnh();
+    if (mk) setTimeout(() => this.kiemPhien().catch(() => {}), 500); // cửa sổ nào đang ở trang đăng nhập thì vào luôn
+    return {};
+  }
+
   async _dongLuong(L) {
+    await this.captcha.dung(L.captchaKey || `${this.caiDat.donVi}:${L.ten}`);
     await L.dt.dong();
     Object.assign(L, { trangThai: 'chua-mo', cong: '', taiKhoan: '', dangNhap: false, ghiChu: '' });
+  }
+
+  // [app] 06.12-09 (bạn: “thêm nút đóng … đóng tất cả – để khi nào tôi tắt máy đỡ phải đóng từng app chrome”): đóng hẳn cửa sổ Chrome của một
+  // luồng (ten) hoặc mọi luồng. Thoát app vẫn để Chrome mở như cũ; phiên đăng nhập nằm trong hồ sơ Chrome của luồng, lần sau bấm Mở là mở lại.
+  // Luồng đang chạy thì không đóng (bấm Tắt ở luồng đó / Dừng an toàn trước).
+  async dongChrome(ten, dungTruoc = false) {
+    // [app] 06.12-10 (ý 2): bấm “Đóng tất cả” lúc đang chạy → dừng an toàn (các luồng làm xong bước đang dở), dừng hẳn thì đóng (_xetHet → _sauKhiDung)
+    if (!ten && this.dk.dangChay) {
+      if (!dungTruoc) throw new Error('Đang chạy – bấm “Dừng an toàn”, chờ dừng hẳn rồi mới Đóng tất cả.');
+      if (!this.dk.sauDung) this.dk.sauDung = 'dong';
+      this.nk.tin('Đóng tất cả: dừng an toàn trước – các luồng làm xong bước đang dở, dừng hẳn thì đóng mọi cửa sổ Chrome');
+      if (!this.dk.dungAnToan) Object.assign(this.dk, { dungAnToan: true, tamDung: false, tuTiep: 0 });
+      this._xetHet();
+      this.phatAnh();
+      return { cho: true };
+    }
+    const ds = this.luong.filter((L) => !ten || L.ten === ten);
+    if (ten && !ds.length) throw new Error('không có luồng ' + ten);
+    const ban = ds.find((L) => L.chay);
+    if (ban) throw new Error(`Luồng ${ban.ten} đang chạy – bấm “Tắt” ở luồng này hoặc “Dừng an toàn” rồi mới đóng.`);
+    const dong = [];
+    await Promise.all(ds.map(async (L) => {
+      try {
+        if (!L.dt.dangNoi() && !(await L.dt.noi({ moiNeuChuaCo: false }))) { // Chrome của luồng này không mở
+          if (L.trangThai !== 'chua-mo') Object.assign(L, { trangThai: 'chua-mo', cong: '', taiKhoan: '', dangNhap: false, ghiChu: '' });
+          return;
+        }
+        await this._dongLuong(L);
+        dong.push(L.ten);
+      } catch (e) {
+        this.nk.canh(`Không đóng được Chrome luồng ${L.ten}: ${e.message}`, { luong: L.ten });
+      }
+    }));
+    dong.sort();
+    if (dong.length) this.nk.tin(ten ? `Đóng Chrome luồng ${ten}` : `Đóng Chrome ${dong.length} luồng: ${dong.join(', ')}`, ten ? { luong: ten } : {});
+    this.phatAnh();
+    return { dong: dong.length };
   }
 
   // thêm / bớt số Chrome (kể cả lúc đang chạy: luồng mới vào làm cùng khi đăng nhập xong; chỉ bớt được luồng không chạy)
@@ -1049,6 +1390,7 @@ class UngDung {
     if (!DON_VI[dv]) throw new Error('đơn vị lạ');
     if (dv === this.caiDat.donVi) return;
     if (this.dk.dangChay) throw new Error('Đang chạy – dừng trước rồi đổi Xã/Phường.');
+    await this.captcha.dung();
     clearTimeout(this._luu);
     this._luu = null;
     this.ghiTtNgay();
@@ -1244,6 +1586,7 @@ Xem danh sách TB và VBDLIS: TB nào đã tiếp nhận thì bấm phải → c
   _chayMot(L) {
     if (L.chay) return;
     L.chay = true;
+    this._dongBoCaptcha().catch(() => {});
     L.vaoLai = 0;
     L.batDau = Date.now();
     this.hetBaoCanBan(L);
@@ -1252,6 +1595,7 @@ Xem danh sách TB và VBDLIS: TB nào đã tiếp nhận thì bấm phải → c
     const qt = this.quyTrinh();
     (qt.chayLuong ? this.chayLuongQT(L) : this.chayLuong(L)).catch((e) => this.nk.baoLoi(e.message, { luong: L.ten })).then(() => {
       L.chay = false;
+      this.captcha.dung(L.captchaKey || `${this.caiDat.donVi}:${L.ten}`).catch(() => {});
       L.ngan = Date.now() - L.batDau < 15000 ? (L.ngan || 0) + 1 : 0; // vào rồi ra ngay: quá 3 lần thì thôi tự vào lại
       this.soChay--;
       if (L.loiDung && this.dk.dangChay && !this.dk.dungAnToan && !this.thoat) {
@@ -1275,13 +1619,103 @@ Xem danh sách TB và VBDLIS: TB nào đã tiếp nhận thì bấm phải → c
     if (!d.dangChay || this.soChay > 0) return;
     if (!d.dungAnToan && !d.dungNgay && !this.thoat && this.luong.some((x) => x.vaoLai && (x.loiDung || this.hangCho.length || x.vaiTro === 'ld'))) return;
     const lyDo = d.dungNgay ? 'dừng ngay' : d.dungAnToan ? 'dừng an toàn' : this.hangCho.length ? 'dừng' : 'hết TB trong lượt';
-    Object.assign(d, { dangChay: false, tamDung: false, tuTiep: 0, dungAnToan: false });
+    // [app] 06.12-10: dừng vì bạn bấm “Đóng tất cả” lúc đang chạy (dong) / vì xong việc (xong; lượt tự hết như cũ cũng là xong việc)
+    const sau = this.thoat || this.cn.ngay ? '' : d.sauDung || (lyDo === 'hết TB trong lượt' ? 'xong' : '');
+    Object.assign(d, { dangChay: false, tamDung: false, tuTiep: 0, dungAnToan: false, sauDung: '', yenTu: 0 });
+    this.captcha.dung().catch(() => {});
     for (const x of this.luong) x.vaoLai = 0;
     if (this.thucMay) { this.thucMay(); this.thucMay = null; }
     this.nk.tin(`Đã dừng (${lyDo}): xong ${d.luotNay.xong} / ${d.luotNay.tong} TB lượt này`);
     if (!/^dừng (ngay|an toàn)$/.test(lyDo) && !this.thoat) this.bao(`Hết lượt – ${this.dv.ten}`, `Xong ${d.luotNay.xong} / ${d.luotNay.tong} TB lượt này`, { the: 'het-luot' });
     this.luuTt();
     this.phatAnh();
+    if (sau) setTimeout(() => this._sauKhiDung(sau).catch((e) => this.nk.baoLoi('Sau khi dừng: ' + e.message)), 1500 * TI_LE);
+  }
+
+  // [app] 06.12-10 (bạn: “Làm 1, 2, 3” – ý 1): xong việc thì đóng Chrome, tắt máy nếu bạn chọn. Luồng Lãnh đạo không tự dừng (còn ký hồ sơ mới tới) nên
+  // lượt có luồng Lãnh đạo không bao giờ tự hết: coi là xong việc khi mọi luồng chuyên viên đã ra (không luồng nào sắp tự vào lại), hàng chờ trống, và
+  // YEN_PHUT phút liền như vậy mà luồng Lãnh đạo không ký thêm hồ sơ nào → dừng an toàn, dừng hẳn thì _sauKhiDung. TB ⏸ được app tự thử lại (10 phút sau)
+  // vào hàng chờ trong khoảng này → đếm lại. Không có luồng Lãnh đạo: lượt tự hết như cũ (_xetHet, “hết TB trong lượt”)
+  _xetXongViec() {
+    const d = this.dk;
+    if (!this.cd.khiXong || !d.dangChay || d.dungAnToan || d.dungNgay || d.tamDung || d.sauDung || this.thoat || this.cn.ngay || this._dangBatDau) {
+      if (d.yenTu) { d.yenTu = 0; this.phatAnh(); }
+      return;
+    }
+    const ld = this.luong.filter((L) => L.chay && L.vaiTro === 'ld');
+    const cv = this.luong.some((L) => L.vaiTro !== 'ld' && (L.chay || L.dangVao || (L.loiDung && L.vaoLai)));
+    if (!ld.length || cv || this.hangCho.length) {
+      if (d.yenTu) { d.yenTu = 0; this.phatAnh(); }
+      return;
+    }
+    const dem = ld.map((L) => `${L.ten}:${L.ldDem == null ? '' : L.ldDem}`).join('|');
+    if (!d.yenTu || d.yenDem !== dem) { d.yenTu = Date.now(); d.yenDem = dem; this.phatAnh(); return; }
+    if (Date.now() - d.yenTu < YEN_PHUT * 60000 * TI_LE) return;
+    d.sauDung = 'xong';
+    d.yenTu = 0;
+    this.nk.tin(`Xong việc: luồng chuyên viên đã xong hết, ${YEN_PHUT} phút liền không còn TB nào để làm và luồng Lãnh đạo không ký thêm hồ sơ nào → dừng an toàn rồi ${this.cd.khiXong === 'tat' ? 'đóng Chrome, tắt máy' : 'đóng Chrome'}`);
+    Object.assign(d, { dungAnToan: true, tamDung: false, tuTiep: 0 });
+    this._xetHet();
+    this.phatAnh();
+  }
+
+  // [app] 06.12-10: lượt đã dừng hẳn. loai 'dong' = bạn bấm “Đóng tất cả” lúc đang chạy → chỉ đóng Chrome; 'xong' = xong việc → làm theo ô “Xong việc thì”
+  async _sauKhiDung(loai) {
+    if (this.thoat || this.dk.dangChay) return;
+    const k = loai === 'xong' ? this.cd.khiXong || '' : 'dong';
+    if (!k) return;
+    await this.dongChrome('').catch((e) => this.nk.baoLoi('Không đóng được Chrome: ' + e.message));
+    if (loai !== 'xong' || k !== 'tat') return;
+    this.cd.khiXong = 'dong'; // tắt máy chỉ cho lần này – lần chạy sau muốn tắt máy thì chọn lại
+    this.luuCaiDat();
+    this._henTatMay();
+  }
+
+  // đếm ngược TAT_MAY_GIAY giây rồi tắt máy; bảng điều khiển hiện thanh đỏ có nút “Huỷ tắt máy” (chưa mở bảng thì app mở)
+  _henTatMay() {
+    clearTimeout(this._tatMayHen);
+    this.tatMay = { luc: Date.now() + TAT_MAY_GIAY * 1000 };
+    this.nk.canh(`Xong việc – máy tự tắt sau ${TAT_MAY_GIAY} giây (bấm “Huỷ tắt máy” trên bảng điều khiển để giữ máy)`);
+    this.bao(`Máy sắp tắt – ${this.dv.ten}`, `Xong việc. Máy tự tắt sau ${TAT_MAY_GIAY} giây – bấm “Huỷ tắt máy” trên bảng điều khiển để giữ máy`, { the: 'tat-may' });
+    if (this.may && (this.may.soKhach() === 0 || this._coVo())) this.moBang(); // [app] 06.12-12: cửa sổ app đang ở khay → đưa lên
+    this._tatMayHen = setTimeout(() => this._tatMayNgay(), TAT_MAY_GIAY * 1000);
+    this.phatAnh();
+  }
+
+  _tatMayNgay() {
+    if (!this.tatMay || this.thoat) return;
+    this.tatMay = null;
+    this.luuTt();
+    this.phatAnh();
+    if (this.caiDat.cheDo !== 'that') { this.nk.tin('Chế độ Thử: không tắt máy thật (chế độ Thật lúc này máy tắt)'); return; }
+    this.nk.tin('Tắt máy (xong việc)');
+    // không /f: phần mềm khác còn việc chưa lưu thì Windows hỏi bạn, không tự đóng mất
+    execFile('shutdown.exe', ['/s', '/t', '0'], { windowsHide: true }, (e) => { if (e) this.nk.baoLoi('Không tắt được máy: ' + e.message); });
+  }
+
+  huyTatMay() {
+    if (!this.tatMay) return { huy: 0 };
+    clearTimeout(this._tatMayHen);
+    this.tatMay = null;
+    this.nk.tin('Bạn huỷ tắt máy');
+    this.phatAnh();
+    return { huy: 1 };
+  }
+
+  // [app] 06.12-10 (ý 3): nhóm lý do của TB ⏸ (xem NHOM_HOAN)
+  _nhomHoan(t, s) {
+    const d = s.dau || {};
+    const h = d.hoan || {};
+    const lyDo = String(h.lyDo || '');
+    const ly = `${lyDo} ${h.loi || ''}`;
+    if (s.vanDe === 'đổi tay' || /^bạn /u.test(lyDo)) return 'ban';
+    if (CAN_BAN_SUA.test(ly) || CHUA_KY.test(ly) || /chưa (được )?ký số/u.test(ly)) return 'chua-ky';
+    if (hoanTrung(t, d) || this._dauTrungHet(t, s) || /đã tồn tại/u.test(ly)) return 'ton-tai';
+    if (h.ask || /chưa rõ kết quả|mà chưa xác nhận được|mà chưa thấy trang báo xong/u.test(ly)) return 'chua-ro';
+    if (/người máy/u.test(ly)) return 'captcha';
+    if (VUONG_CUA_VY.test(ly) || /cửa sổ[^–]{0,60}chưa đóng|đứng ở “cửa sổ/u.test(ly)) return 'cua-so';
+    if (/^🤖 (vướng|đứng|dừng)/u.test(lyDo || String(s.vanDe || ''))) return 'vuong';
+    return 'khac';
   }
 
   // đang chạy mà luồng khác vừa sẵn sàng (mới mở thêm Chrome, vừa đăng nhập, mở lại cửa sổ đã đóng) → vào làm cùng
@@ -1466,6 +1900,8 @@ Xem danh sách TB và VBDLIS: TB nào đã tiếp nhận thì bấm phải → c
         app.phatAnh();
       },
       ganKho(kho) { L.kho = kho; },
+      ldDem(n) { L.ldDem = n; }, // [app] 06.12-10: luồng Lãnh đạo – số hồ sơ đã ký hôm nay
+      dangNhapLai() { app._tuDangNhap(L).catch(() => {}); }, // [app] 06.12-11: cửa sổ đang ở trang đăng nhập
       datKieu(k) { kieu = k; kieuTu = Date.now(); },
       // loại TB làm tiếp: loại còn việc làm ngay ('vy' trước) → loại còn TB chờ lãnh đạo / chờ file (thay nhau) → '' = hết
       chonKieu(truoc) {
@@ -1802,7 +2238,10 @@ Xem danh sách TB và VBDLIS: TB nào đã tiếp nhận thì bấm phải → c
   async xuLyLenh(l) {
     if (this.dk.dangChay && ['chonFile', 'chonThuMuc', 'chonDot', 'datDuLieu', 'napTienDo'].includes(l.lenh)) throw new Error('Đang chạy – dừng trước rồi đổi dữ liệu.');
     switch (l.lenh) {
-      case 'moBang': this.moBang(); return {};
+      case 'moBang': // [app] 06.12-12: chrome = exe báo máy không dùng được WebView2
+        if (l.chrome && !this._khongVo) { this._khongVo = true; this.nk.canh('Máy không dùng được cửa sổ app (WebView2) – bảng điều khiển mở bằng Chrome như cũ'); }
+        this.moBang();
+        return {};
       case 'moLuong': await this.moLuong(l.ten); return {};
       case 'doiDonVi': await this.doiDonVi(String(l.donVi)); return {};
       case 'soLuong': await this.datSoLuong(l.n, { mo: !!l.mo, them: Number(l.them) || 0 }); return {};
@@ -1823,6 +2262,19 @@ Xem danh sách TB và VBDLIS: TB nào đã tiếp nhận thì bấm phải → c
         return {};
       }
       case 'hienLuong': await this.hienLuong(l.ten); return {};
+      case 'dongChrome': return await this.dongChrome(l.ten ? String(l.ten) : '', !!l.dungTruoc);
+      case 'huyTatMay': return this.huyTatMay(); // [app] 06.12-10
+      case 'luuMatKhau': return await this.luuMatKhau(String(l.vaiTro || ''), l.mk); // [app] 06.12-11
+      case 'khiXong': { // [app] 06.12-10: ô “Xong việc thì” (đổi được cả lúc đang chạy)
+        const g = ['dong', 'tat'].includes(l.gia) ? l.gia : '';
+        if ((this.cd.khiXong || '') !== g) {
+          this.cd.khiXong = g;
+          this.luuCaiDat();
+          this.nk.tin(`Xong việc thì: ${{ '': 'để nguyên', dong: 'đóng Chrome', tat: 'đóng Chrome và tắt máy' }[g]}`);
+        }
+        this.phatAnh();
+        return {};
+      }
       case 'kiemPhien': await this.kiemPhien(); return {};
       case 'chonFile': {
         const f = await hopThoai.chonFile({ thuMucDau: this.cd.fileDuLieu ? path.dirname(this.cd.fileDuLieu) : '' });
@@ -1917,6 +2369,7 @@ Xem danh sách TB và VBDLIS: TB nào đã tiếp nhận thì bấm phải → c
         return {};
       case 'tamDung':
         if (this.dk.dangChay) { this.dk.tamDung = true; this.dk.tuTiep = 0; this.nk.tin('Tạm dừng – các luồng dừng ở thao tác kế tiếp'); }
+        await this.captcha.dung();
         return {};
       case 'nghiLuong': {
         // [app] 04.12-15 (bạn: “tôi muốn có nút tắt phiên – bấm vào thì phiên đó dừng lại hoặc tiếp tục”): tắt = luồng dừng ở thao tác kế tiếp (giữ TB đang
@@ -1924,6 +2377,7 @@ Xem danh sách TB và VBDLIS: TB nào đã tiếp nhận thì bấm phải → c
         const L = this.luong.find((x) => x.ten === String(l.ten));
         if (!L) throw new Error('không có phiên ' + l.ten);
         L.nghi = typeof l.nghi === 'boolean' ? l.nghi : !L.nghi;
+        if (L.nghi) await this.captcha.dung(L.captchaKey || `${this.caiDat.donVi}:${L.ten}`);
         const ds = new Set(this.cd.luongNghi || []);
         if (L.nghi) ds.add(L.ten);
         else ds.delete(L.ten);
@@ -1931,6 +2385,7 @@ Xem danh sách TB và VBDLIS: TB nào đã tiếp nhận thì bấm phải → c
         this.luuCaiDat();
         this.nk.tin(L.nghi ? (L.chay ? `Bạn tắt phiên ${L.ten} – luồng dừng ở thao tác kế tiếp, giữ TB đang làm; bấm “Tiếp tục” để chạy tiếp` : `Bạn tắt phiên ${L.ten} – lượt chạy không dùng phiên này`) : `Bạn bật lại phiên ${L.ten} – chạy tiếp`, { luong: L.ten });
         if (!L.nghi) this._luongVaoMuon();
+        await this._dongBoCaptcha();
         this.phatAnh();
         return { nghi: L.nghi };
       }
@@ -1938,6 +2393,7 @@ Xem danh sách TB và VBDLIS: TB nào đã tiếp nhận thì bấm phải → c
         Object.assign(this.dk, { tamDung: false, tuTiep: 0, lanNghi: 0 });
         this.dk.cauDao.loiLienTiep = 0;
         this.nk.tin('Tiếp tục');
+        await this._dongBoCaptcha();
         return {};
       case 'dungAnToan':
         if (this.dk.dangChay) {
@@ -1945,6 +2401,7 @@ Xem danh sách TB và VBDLIS: TB nào đã tiếp nhận thì bấm phải → c
           else { this.dk.dungAnToan = true; this.nk.tin('Dừng an toàn – các luồng làm xong bước đang dở rồi dừng (bấm lần nữa: dừng ngay)'); }
           this.dk.tamDung = false;
           this.dk.tuTiep = 0;
+          if (this.dk.dungNgay) await this.captcha.dung();
           this._xetHet(); // chỉ còn luồng đang hẹn giờ vào lại → dừng luôn
           this.phatAnh();
         }
@@ -1962,15 +2419,26 @@ Xem danh sách TB và VBDLIS: TB nào đã tiếp nhận thì bấm phải → c
         if (c.nguongCauDao != null) this.caiDat.nguongCauDao = Math.max(1, parseInt(c.nguongCauDao, 10) || 5);
         if (c.baoMay != null) this.caiDat.baoMay = c.baoMay === true || c.baoMay === '1';
         if (c.xacNhan != null) this.caiDat.xacNhan = c.xacNhan === true || c.xacNhan === '1';
+        if (c.captchaTuDong != null) this.caiDat.captchaTuDong = c.captchaTuDong === true || c.captchaTuDong === '1';
         if (c.choToiDaGiay != null) this.caiDat.choToiDaGiay = Math.max(10, parseInt(c.choToiDaGiay, 10) || 90);
         this.luuCaiDat();
         this.dk.cauDao.nguong = this.caiDat.nguongCauDao;
         if (c.soLuong != null) await this.datSoLuong(c.soLuong);
         this._taoLuong();
+        await this._dongBoCaptcha();
         this.nk.tin(`Cài đặt: ${this.cd.soLuong} luồng, chế độ ${this.caiDat.cheDo === 'that' ? 'Thật' : 'Thử'}, cầu dao ${this.caiDat.nguongCauDao}`);
         this.phatAnh();
         return {};
       }
+      case 'datCaptchaTuDong':
+        if (typeof l.bat !== 'boolean') throw new Error('Trạng thái CAPTCHA phải là bật hoặc tắt.');
+        this.caiDat.captchaTuDong = l.bat;
+        this.luuCaiDat();
+        if (!l.bat) await this.captcha.dung();
+        await this._dongBoCaptcha();
+        this.nk.tin(l.bat ? 'CAPTCHA kéo hình: BẬT – xử lý trong các luồng đang chạy' : 'CAPTCHA kéo hình: TẮT – chờ bạn xác thực');
+        this.phatAnh();
+        return { bat: l.bat };
       // “Hỏi tôi trước các nút quan trọng” – đổi được cả lúc đang chạy; tắt lúc đang chờ = cho bấm nút đang chờ
       case 'datXacNhan':
         this.caiDat.xacNhan = !!l.bat;
@@ -2074,6 +2542,12 @@ Xem danh sách TB và VBDLIS: TB nào đã tiếp nhận thì bấm phải → c
       }
       case 'dangBan': return {}; // bạn đang mở hộp / đang gõ trên bảng: chưa tự khởi động lại
       case 'capNhatNgay': await this.capNhatNgay(); return {};
+      case 'kiemGithub': { // [app] 06.12-14 bạn bấm “Kiểm tra bản mới” (Cài đặt)
+        const g = this.gh;
+        await g.kiem(true);
+        if (g.loi) throw new Error('Tự cập nhật từ GitHub: ' + g.loi);
+        return { tin: g.san ? `Đã tải bản ${g.san.ban} từ GitHub – app rảnh thì tự khởi động lại sang bản đó` : g.ganNhat ? `Trên GitHub là bản ${g.ganNhat.ban}${g.ganNhat.ban === this.ban.ban ? ' – máy này đã mới nhất' : ''}` : 'Đã kiểm GitHub' };
+      }
       case 'thoat': setTimeout(() => this.thoatApp('bạn bấm Thoát'), 100); return {};
       default: throw new Error('lệnh lạ: ' + l.lenh);
     }
@@ -2082,6 +2556,8 @@ Xem danh sách TB và VBDLIS: TB nào đã tiếp nhận thì bấm phải → c
   thoatApp(lyDo, { moLai = false } = {}) {
     if (this.thoat) return;
     this.thoat = true; // nhịp 0,4 giây của mỗi luồng báo bộ máy trong trang dừng
+    clearInterval(this._nhip);
+    this.captcha.dong().catch(() => {});
     this.nk.tin((moLai ? 'Khởi động lại: ' : 'Thoát app: ') + lyDo);
     clearTimeout(this._luu);
     try { this.ghiTtNgay(); } catch {}
@@ -2124,6 +2600,7 @@ Xem danh sách TB và VBDLIS: TB nào đã tiếp nhận thì bấm phải → c
         canhBao: (t.maKiemTra || []).join('; '),
         luc: s.luc || '',
         anh: !!s.anhLoi,
+        nhom: s.trangThai === 'kiem-tay' && !t.loiCung ? this._nhomHoan(t, s) : '', // [app] 06.12-10
       };
     });
     const chiTiet = this.duLieu.tb.map((t) => ({
@@ -2144,15 +2621,21 @@ Xem danh sách TB và VBDLIS: TB nào đã tiếp nhận thì bấm phải → c
       cacDonVi: Object.entries(DON_VI).map(([ma, d]) => ({ ma, ten: d.ten })),
       luongToiDa: LUONG_TOI_DA,
       ramTrong: Math.round(os.freemem() / 1073741824 * 10) / 10,
-      caiDat: { soLuong: this.cd.soLuong, cheDo: this.caiDat.cheDo, nguongCauDao: this.caiDat.nguongCauDao, choToiDaGiay: this.caiDat.choToiDaGiay, baoMay: this.caiDat.baoMay ? '1' : '0', cv: this.cd.cv || '', ld: this.cd.ld || '' },
+      caiDat: { soLuong: this.cd.soLuong, cheDo: this.caiDat.cheDo, nguongCauDao: this.caiDat.nguongCauDao, choToiDaGiay: this.caiDat.choToiDaGiay, baoMay: this.caiDat.baoMay ? '1' : '0', captchaTuDong: this.caiDat.captchaTuDong !== false ? '1' : '0', cv: this.cd.cv || '', ld: this.cd.ld || '' },
       xacNhan: !!this.caiDat.xacNhan,
+      captchaTuDong: this.caiDat.captchaTuDong !== false,
       nghi: this.nghi,
       ban: this.ban.ban,
       banTin: this.ban.noiDung,
       banMo: this.moLuc,
-      banMoi: this.cn.moi ? { ...this.cn.moi, ngay: this.cn.ngay } : null,
+      banMoi: this.cn.moi ? { ...this.cn.moi, ngay: this.cn.ngay } : this.gh.san ? { ban: this.gh.san.ban, noiDung: this.gh.san.noiDung, ngay: this.cn.ngay, github: true } : null,
+      github: this.gh.anh(), // [app] 06.12-14
       chon: this.cd.chon || [],
-      luong: this.luong.map(({ ten, vaiTro, chay, nghi, trangThai, cong, taiKhoan, tb: so, buoc, ghiChu, xacNhan: xn }) => ({ xacNhan: xn ? { id: xn.id, cau: xn.cau, tl: xn.tl } : null, ten, vaiTro, chay: !!chay, nghi: !!nghi, trangThai: dk.tamDung && trangThai === 'dang-chay' ? 'tam-dung' : trangThai, cong, taiKhoan, tb: so, buoc, ghiChu })),
+      nhomHoan: NHOM_HOAN, // [app] 06.12-10
+      khiXong: this.cd.khiXong || '',
+      matKhau: { cv: !!(this.cd.mk || {}).cv, ld: !!(this.cd.mk || {}).ld, saiCv: (this.dnSai || {}).cv || '', saiLd: (this.dnSai || {}).ld || '', hongCv: ((this.dnHong || {}).cv || {}).n >= 3, hongLd: ((this.dnHong || {}).ld || {}).n >= 3 }, // [app] 06.12-11
+      tatMay: this.tatMay ? this.tatMay.luc : 0,
+      luong: this.luong.map(({ ten, vaiTro, chay, nghi, trangThai, cong, taiKhoan, tb: so, buoc, ghiChu, captcha, xacNhan: xn }) => ({ xacNhan: xn ? { id: xn.id, cau: xn.cau, tl: xn.tl } : null, ten, vaiTro, chay: !!chay, nghi: !!nghi, trangThai: dk.tamDung && trangThai === 'dang-chay' ? 'tam-dung' : trangThai, cong, taiKhoan, tb: so, buoc, ghiChu, captcha: captcha || null })),
       duLieu: { file: this.duLieu.file, thuMucFile: this.duLieu.thuMucFile, dot: thuMucDotCua(this.cd), kiemTra: this.duLieu.kiemTra, tongHop: this.duLieu.tongHop },
       tb,
       chiTiet,
@@ -2166,6 +2649,8 @@ Xem danh sách TB và VBDLIS: TB nào đã tiếp nhận thì bấm phải → c
         conLaiMs: this.uocTinhConLai(),
         luotNay: dk.luotNay,
         cauDao: dk.cauDao,
+        sauDung: dk.sauDung || '', // [app] 06.12-10
+        xongSau: dk.yenTu ? Math.max(0, YEN_PHUT * 60000 * TI_LE - (Date.now() - dk.yenTu)) : -1,
       },
       nhatKy: this.nk.dong.slice(-300),
       loi: this.nk.loi.slice(-100),

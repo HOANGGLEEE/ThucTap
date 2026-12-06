@@ -965,7 +965,7 @@
   }
 
   // ---------- đọc cây Chủ sử dụng / Thửa đất của cửa sổ “Nhập đơn đăng ký” ----------
-  // VBDLIS ghi: “Bà: Nguyễn Thị Loan - Năm sinh:1957 - Địa chỉ: … - Số CCCD:027…”
+  // VBDLIS ghi: “Bà: Nguyễn Thị A - Năm sinh:19xx - Địa chỉ: … - Số CCCD:027…”
   //             “22 (231) - Diện tích: 78.1 m² - Địa chỉ: …” (con: “LUC: - Số thứ tự:1 - Diện tích:78.1 m² - Thời hạn: …”)
   const digitsOf = (s) => String(s ?? '').replace(/\D/g, '');
   // so họ tên: không phân biệt hoa/thường, GIỮ dấu (Cừ ≠ Cử) nhưng không câu nệ chỗ đặt dấu thanh

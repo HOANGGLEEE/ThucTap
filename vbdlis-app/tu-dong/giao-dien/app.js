@@ -11,10 +11,31 @@
   const sach = (s) => boHinh(s).replace(/^\p{Ll}/u, (c) => c.toUpperCase());
   let A = null; // ảnh trạng thái gần nhất
   let loc = 'tat-ca';   // lọc bảng TB theo trạng thái
+  let locHoan = '';     // [app] 06.12-10: đang lọc Tạm hoãn → chỉ một nhóm lý do
   let locKt = '';       // lọc kiểm tra dữ liệu theo mức
   let locNk = 'het';
   let xem = '';         // TB đang mở ở ngăn chi tiết
   let trang = 'tong';
+  let captchaDangDoi = false;
+
+  // Chỉ bổ sung trạng thái CAPTCHA; không thay trạng thái công việc hoặc suy đoán đã xác thực.
+  function captchaDong(c) {
+    if (!c || typeof c !== 'object') return '';
+    const lan = c.lastAttempt;
+    const loi = c.error || (lan && lan.error);
+    const xongLuc = lan && Date.parse(lan.completedAt || lan.at || '');
+    const ganDay = !!lan && (!Number.isFinite(xongLuc) || Date.now() - xongLuc < 120000);
+    if (!(Number(c.widgetCount) > 0) && !loi && !ganDay) return '';
+    const dangKeo = ['analyzing', 'solving', 'dragging', 'running'].includes(c.phase);
+    const ketQua = lan && lan.action && lan.action.siteOutcome;
+    const thongDiep = typeof c.message === 'string' && c.message
+      ? c.message : typeof loi?.message === 'string' ? loi.message
+      : dangKeo ? 'Đang xử lý thanh kéo' : 'Chưa có xác nhận thành công từ trang';
+    const mau = !dangKeo && (loi || ketQua?.status === 'rejected') ? ' captcha-can'
+      : !dangKeo && c.phase === 'attempted' && ketQua?.status === 'accepted' ? ' captcha-xong' : '';
+    const chiTiet = [thongDiep, loi?.code, loi?.message].filter((s) => typeof s === 'string' && s);
+    return `<small class="captcha-tt${mau}" title="${esc([...new Set(chiTiet)].join(' · '))}">CAPTCHA: ${esc(thongDiep)}</small>`;
+  }
 
   // trạng thái TB = bước của hồ sơ trên VBDLIS (app tính: lib/buoc.js) + Xong + Tạm hoãn
   const BUOC = { b1: 'Tiếp nhận', b2: 'Nhập đơn', b3: 'Chờ lãnh đạo', b4: 'Hoàn tất hồ sơ', b5: 'Trả kết quả' };
@@ -121,8 +142,33 @@
   // ---------------- nút ----------------
   const gan = (id, l) => { $(id).onclick = () => lenh(l); };
   gan('nutMoLuong', 'moLuong');
-  gan('nutKiemPhien', 'kiemPhien');
   gan('nutXepCuaSo', 'xepCuaSo');
+  // [app] 06.12-10: Xong việc thì… / Huỷ tắt máy
+  $('chonKhiXong').onchange = async (e) => {
+    const g = e.target.value;
+    const j = await lenh('khiXong', { gia: g });
+    if (j.ok) bao(g === 'tat' ? 'Xong việc: app đóng Chrome rồi tắt máy (có 60 giây để huỷ; chỉ cho lần này)' : g === 'dong' ? 'Xong việc: app đóng Chrome' : 'Xong việc: để nguyên');
+  };
+  $('nutHuyTatMay').onclick = async () => { const j = await lenh('huyTatMay'); if (j.ok) bao(j.huy ? 'Đã huỷ tắt máy' : 'Máy không còn hẹn tắt'); };
+  $('nhomHoan').addEventListener('click', async (e) => {
+    const b = e.target.closest('button');
+    if (!b || !A) return;
+    if (b.dataset.nhom) { locHoan = locHoan === b.dataset.nhom ? '' : b.dataset.nhom; veTb(); return; }
+    const k = b.dataset.lainhom;
+    const g = (A.nhomHoan || {})[k];
+    const ds = A.tb.filter((t) => tt(t) === 'hoan' && t.nhom === k).map((t) => String(t.so));
+    if (!g || !g.lai || !ds.length) return;
+    if (!(await hoi(`Làm tiếp ${ds.length} TB “${g.ten}”?`, `App bỏ tạm hoãn, làm tiếp từ chỗ dở (giữ phần đã làm).\n\nTB ${ds.slice(0, 30).join(', ')}${ds.length > 30 ? '…' : ''}`, { co: 'Làm tiếp' }))) return;
+    const j = await lenh('datTrangThai', { so: ds.length > 1 ? ds : ds[0], trangThai: 'lam-tiep' });
+    if (j.ok) bao(`${ds.length} TB: làm tiếp từ chỗ dở`);
+  });
+  // [app] 06.12-09: Đóng tất cả cửa sổ Chrome (trước khi tắt máy)
+  $('nutDongHet').onclick = async () => {
+    const chay = A.dieuKhien.dangChay;
+    if (!(await hoi(chay ? 'Dừng rồi đóng tất cả Chrome?' : 'Đóng tất cả cửa sổ Chrome?', (chay ? 'App dừng an toàn: các luồng làm xong bước đang dở rồi dừng, sau đó đóng mọi cửa sổ Chrome.' : 'Đóng mọi cửa sổ Chrome của các luồng – dùng trước khi tắt máy.') + '\nLần sau bấm “Mở tất cả” để mở lại (có thể phải đăng nhập lại VBDLIS).', { co: chay ? 'Dừng và đóng' : 'Đóng tất cả' }))) return;
+    const j = await lenh('dongChrome', A.dieuKhien.dangChay ? { dungTruoc: true } : {});
+    if (j.ok) bao(j.cho ? 'Đang dừng an toàn – các luồng dừng hẳn thì app đóng Chrome' : j.dong ? `Đã đóng ${j.dong} cửa sổ Chrome` : 'Không có cửa sổ Chrome nào đang mở');
+  };
   gan('nutChonFile', 'chonFile');
   gan('nutChonThuMuc', 'chonThuMuc');
   gan('nutChay', 'chay');
@@ -237,12 +283,34 @@
   };
   $('dsSaoLuu').onchange = slCap;
   $('slChiTien').onchange = slCap;
-  $('tomTatKt').onclick = () => moTrang('dulieu');
   $('nutTamDung').onclick = () => { if (A && !vuaHien()) lenh(A.dieuKhien.tamDung ? 'tiepTuc' : 'tamDung'); };
   $('oXacNhan').onchange = (e) => { lenh('datXacNhan', { bat: e.target.checked }); e.target.blur(); };
-  $('nutThuBao').onclick = async () => { const j = await lenh('thuBao'); if (j.ok) bao('Đã gửi thông báo thử. Không thấy thì xem Settings → System → Notifications'); };
+  $('oCaptchaTuDong').onchange = async (e) => {
+    const o = e.target;
+    if (!A || captchaDangDoi) return;
+    const bat = !!o.checked;
+    captchaDangDoi = true;
+    o.disabled = true;
+    o.blur();
+    const j = await lenh('datCaptchaTuDong', { bat });
+    captchaDangDoi = false;
+    o.disabled = false;
+    if (j.ok) {
+      A.captchaTuDong = bat;
+      A.caiDat.captchaTuDong = bat ? '1' : '0';
+      $('formCaiDat').elements.captchaTuDong.value = bat ? '1' : '0';
+      bao(bat ? 'Đã bật tự giải CAPTCHA kéo cho các luồng đang chạy' : 'Đã tắt tự giải CAPTCHA kéo');
+    }
+    o.checked = !!A.captchaTuDong;
+  };
   $('nutThoat').onclick = async () => { if (await hoi('Thoát app?', 'Các luồng đang chạy sẽ dừng ngay. Cửa sổ Chrome của các luồng vẫn mở, giữ đăng nhập.', { co: 'Thoát app' })) lenh('thoat'); };
   $('nutCapNhat').onclick = () => lenh('capNhatNgay');
+  $('nutKiemGh').onclick = async () => { // [app] 06.12-14
+    $('nutKiemGh').disabled = true;
+    const j = await lenh('kiemGithub');
+    if (j.ok && j.tin) bao(j.tin);
+    $('nutKiemGh').disabled = !!(A && A.github && A.github.dang);
+  };
   $('nutDaKiem').onclick = async () => {
     if (await hoi('Đã kiểm từng TB chưa?', 'TB nào đã tiếp nhận trên VBDLIS thì phải được đổi sang đúng bước của nó, hoặc Xong / Tạm hoãn.\n\nTB còn ở Bước 1 sẽ được TIẾP NHẬN MỚI khi bấm Chạy.', { co: 'Đã kiểm, cho chạy', thoi: 'Chưa, xem lại' })) lenh('tienDoDaKiem');
   };
@@ -260,11 +328,27 @@
     for (const x of $('locNk').children) x.setAttribute('aria-pressed', String(x === b));
     veNhatKy();
   };
-  $('nhatDuoi').addEventListener('toggle', () => { if (A) { veNhatKy(); $('dsNk').scrollTop = $('dsNk').scrollHeight; } });
-  $('nhatDuoi').open = innerHeight >= 860;
 
   let suaCd = false; // đang sửa cài đặt, chưa lưu → không ghi đè
   $('formCaiDat').oninput = () => { suaCd = true; };
+  // [app] 06.12-11 mật khẩu tự đăng nhập: lưu riêng từng ô (lưu được cả lúc đang chạy), app không gửi mật khẩu về bảng – ô luôn trống sau khi lưu
+  const oMk = { cv: $('mkCv'), ld: $('mkLd') };
+  const luuMk = async (vt, xoa) => {
+    const o = oMk[vt];
+    const mk = xoa ? '' : o.value;
+    if (!xoa && !mk) { bao('Gõ mật khẩu trước rồi bấm Lưu', true); o.focus(); return; }
+    if (xoa && !(await hoi(`Xoá mật khẩu ${vt === 'ld' ? 'lãnh đạo' : 'chuyên viên'}?`, 'App thôi tự đăng nhập tài khoản này; VBDLIS đăng xuất thì bạn đăng nhập tay.', { co: 'Xoá' }))) return;
+    const j = await lenh('luuMatKhau', { vaiTro: vt, mk });
+    if (j.ok) { o.value = ''; bao(xoa ? 'Đã xoá mật khẩu' : 'Đã lưu mật khẩu (mã hoá)'); }
+  };
+  for (const [vt, o] of Object.entries(oMk)) {
+    o.addEventListener('input', (e) => e.stopPropagation()); // gõ mật khẩu không tính là đang sửa cài đặt
+    o.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); luuMk(vt); } });
+  }
+  $('formCaiDat').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-luumk], button[data-xoamk]');
+    if (b) luuMk(b.dataset.luumk || b.dataset.xoamk, !!b.dataset.xoamk);
+  });
   $('formCaiDat').onsubmit = async (e) => {
     e.preventDefault();
     const j = await lenh('caiDat', { caiDat: Object.fromEntries(new FormData(e.target).entries()) });
@@ -373,19 +457,22 @@
     lenh('chonTb', het ? { bot: hien } : { them: hien });
   };
   $('dongChon').addEventListener('click', (e) => { if (e.target.closest('button')) lenh('chonTb', { bo: true }); });
-  $('banDo').addEventListener('click', (e) => { const o = e.target.closest('.o-tb'); if (o) moNgan(o.dataset.k); });
-  $('banDo').addEventListener('contextmenu', (e) => { const o = e.target.closest('.o-tb'); if (o) { e.preventDefault(); menuTb(o.dataset.k, e.clientX, e.clientY); } });
   $('locTb').addEventListener('click', (e) => {
     const b = e.target.closest('button');
     if (!b) return;
     loc = b.dataset.k === loc ? 'tat-ca' : b.dataset.k;
     veTb();
-    veBanDo();
   });
   $('bangChiTiet').tBodies[0].addEventListener('click', (e) => { const tr = e.target.closest('tr'); if (tr && !String(getSelection())) moNgan(tr.dataset.k); });
   $('locKt').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { locKt = b.dataset.k === locKt ? '' : b.dataset.k; veKiemTra(); } });
   $('dsKt').addEventListener('click', (e) => { const b = e.target.closest('button[data-so]'); if (b) moNgan(b.dataset.so); });
   $('dsPhien').addEventListener('click', (e) => {
+    // [app] 06.12-09: nút × – đóng hẳn cửa sổ Chrome của luồng
+    const dc = e.target.closest('button[data-dongcs]');
+    if (dc) {
+      lenh('dongChrome', { ten: dc.dataset.dongcs }).then((j) => j && j.ok && bao(j.dong ? `Đã đóng Chrome ${dc.dataset.dongcs}` : `Chrome ${dc.dataset.dongcs} không mở`));
+      return;
+    }
     // [app] 04.12-15: nút Tắt / Tiếp tục của từng phiên
     const nb = e.target.closest('button[data-nghi]');
     if (nb) {
@@ -413,7 +500,6 @@
     xem = so;
     nganSig = sigTb(so);
     veTb();
-    veBanDo();
     const j = await lenh('xemTb', { so });
     if (xem !== so) return;
     nganTb = j.ok ? j.tb : null;
@@ -424,7 +510,7 @@
     if (!xem) return;
     xem = '';
     $('ngan').hidden = true;
-    if (A) { veTb(); veBanDo(); }
+    if (A) veTb();
   }
   $('ngan').addEventListener('click', (e) => {
     const b = e.target.closest('button');
@@ -532,7 +618,6 @@
     nguon('thuMucFile', A.duLieu.thuMucFile, 'Chưa chọn thư mục TB');
     chu($('nutChonFile'), A.duLieu.file ? 'Đổi' : 'Chọn file');
     chu($('nutChonThuMuc'), A.duLieu.thuMucFile ? 'Đổi' : 'Chọn thư mục');
-    chu($('dem1'), b1 ? `${A.tb.length} TB` : '');
     // [app] 04.12-20 thẻ “Đợt đang làm”
     const dot = A.duLieu.dot || '';
     chu($('nhanDot'), dot ? 'Đợt đang làm' : 'Bắt đầu ở đây');
@@ -551,10 +636,7 @@
     $('nutTienDo').hidden = A.donVi !== 'vy' || !b1 || d.dangChay;
     // [app] 04.12-21: đang chạy thì các nút đổi dữ liệu (đều bị khóa) ẩn đi cho gọn
     $('nutKhoiPhuc').hidden = !!d.dangChay;
-    document.querySelector('#buoc1 .rieng').hidden = !!d.dangChay;
-    const th = A.duLieu.tongHop || {};
-    $('tomTatKt').hidden = !A.duLieu.file;
-    ghi($('tomTatKt'), (th.loiCung ? `<b class="loi">${th.loiCung} lỗi cứng</b>` : '<span>Không lỗi cứng</span>') + (th.canhBao ? `<b class="canh">${th.canhBao} cảnh báo</b>` : '') + (th.chuanHoa ? `<span>${th.chuanHoa} chuẩn hoá</span>` : ''));
+    $('chonRieng').hidden = !!d.dangChay;
     // 2 Cửa sổ Chrome
     veDs($('dsPhien'), A.luong.map((l) => {
       const [txt, mau0] = TT_LUONG[l.trangThai] || [l.trangThai, ''];
@@ -570,10 +652,12 @@
       const ld = l.vaiTro === 'ld';
       return {
         k: l.ten, c: 'phien ' + mau, t: [l.taiKhoan, l.ghiChu, l.cong && 'cổng ' + l.cong].filter(Boolean).join(' – '),
-        h: `<b>${esc(l.ten)}</b><div><span>${esc(dong1)}</span>${dong2 ? `<small>${esc(dong2)}</small>` : ''}</div>` +
+        h: `<b>${esc(l.ten)}</b><div><span>${esc(dong1)}</span>${dong2 ? `<small>${esc(dong2)}</small>` : ''}${captchaDong(l.captcha)}</div>` +
           `<button class="vai${ld ? ' ld' : ''}" data-vaitro="${esc(l.ten)}"${l.chay ? ' disabled' : ''} title="${ld ? 'Lãnh đạo' : 'Chuyên viên'}${l.chay ? '' : ' – bấm để đổi'}" aria-label="Vai trò ${esc(l.ten)}: ${ld ? 'Lãnh đạo' : 'Chuyên viên'}">${ld ? 'LĐ' : 'CV'}</button>` +
           `<button class="nut" data-luong="${esc(l.ten)}">${mo ? 'Mở' : 'Hiện'}</button>` +
-          `<button class="nut${l.nghi ? ' chinh' : ''}" data-nghi="${esc(l.ten)}" title="${l.nghi ? 'Phiên đang tắt – bấm để chạy tiếp' : 'Tắt phiên này: luồng dừng ở thao tác kế tiếp (giữ TB đang làm), lượt chạy không dùng phiên này. Bấm lại để chạy tiếp'}" aria-label="${l.nghi ? 'Bật lại' : 'Tắt'} phiên ${esc(l.ten)}">${l.nghi ? 'Tiếp tục' : 'Tắt'}</button>`,
+          `<button class="nut${l.nghi ? ' chinh' : ''}" data-nghi="${esc(l.ten)}" title="${l.nghi ? 'Phiên đang tắt – bấm để chạy tiếp' : 'Tắt phiên này: luồng dừng ở thao tác kế tiếp (giữ TB đang làm), lượt chạy không dùng phiên này. Bấm lại để chạy tiếp'}" aria-label="${l.nghi ? 'Bật lại' : 'Tắt'} phiên ${esc(l.ten)}">${l.nghi ? 'Tiếp tục' : 'Tắt'}</button>` +
+          // [app] 06.12-09 nút × = đóng hẳn cửa sổ Chrome của luồng này (chỉ hiện khi cửa sổ đang mở)
+          `<button class="nut vuong dong-cs" data-dongcs="${esc(l.ten)}"${l.trangThai === 'chua-mo' ? ' hidden' : ''}${l.chay ? ' disabled' : ''} title="${l.chay ? 'Luồng đang chạy – bấm Tắt trước rồi mới đóng' : 'Đóng cửa sổ Chrome này'}" aria-label="Đóng Chrome ${esc(l.ten)}">${ico('dong')}</button>`,
       };
     }));
     // [app] 04.12-21 (bạn gửi ảnh: “cái cửa sổ chrome quản lý bé này thì quản lý kiểu gì” – 5 luồng chỉ thấy 1 dòng): danh sách luồng luôn cao đủ
@@ -589,6 +673,10 @@
     $('nutThem').disabled = A.luong.length >= A.luongToiDa;
     const chua = A.luong.filter((l) => l.trangThai === 'chua-mo').length;
     $('nutMoLuong').classList.toggle('chinh', toi === 2 && chua > 0);
+    // [app] 06.12-10: đang chạy cũng bấm được – app dừng an toàn rồi đóng
+    $('nutDongHet').disabled = !!d.sauDung || A.luong.every((l) => l.trangThai === 'chua-mo');
+    ghi($('nutDongHet'), ico('dong') + (d.sauDung ? 'Đang dừng…' : 'Đóng tất cả'));
+    $('nutDongHet').title = d.sauDung ? 'Đang dừng an toàn – các luồng dừng hẳn thì app đóng Chrome' : d.dangChay ? 'Dừng an toàn (làm xong bước đang dở) rồi đóng mọi cửa sổ Chrome của các luồng' : 'Đóng mọi cửa sổ Chrome của các luồng (trước khi tắt máy). Lần sau bấm “Mở tất cả” để mở lại';
     const duoc = Math.max(0, Math.floor((A.ramTrong - 1) / 0.6)); // mỗi Chrome VBDLIS tốn khoảng 0,6 GB RAM
     chu($('goiYRam'), `RAM trống ${soVn(A.ramTrong)} GB, mở thêm được khoảng ${duoc} Chrome${chua > duoc ? ' (nhiều hơn máy sẽ chậm)' : ''}`);
     // 3 Chạy
@@ -603,12 +691,22 @@
     $('nutDungAnToan').title = d.dungAnToan ? 'Dừng ở thao tác kế tiếp' : 'Các luồng làm xong việc đang dở rồi dừng. Bấm lần nữa: dừng ngay';
     $('nutDungAnToan').disabled = !!d.dungNgay;
     $('thieuTk').hidden = !!(A.caiDat.cv && A.caiDat.ld);
+    // [app] 06.12-10 Xong việc thì…
+    if (document.activeElement !== $('chonKhiXong')) $('chonKhiXong').value = A.khiXong || '';
+    const viecSau = A.khiXong === 'tat' ? 'đóng Chrome, tắt máy' : 'đóng Chrome';
+    const goiY = d.sauDung ? `Đang dừng an toàn – dừng hẳn thì ${d.sauDung === 'xong' ? viecSau : 'đóng Chrome'}`
+      : d.dangChay && A.khiXong && d.xongSau >= 0 ? `Chỉ còn luồng Lãnh đạo chạy: ${Math.max(1, Math.ceil(d.xongSau / 60000))} phút nữa không có hồ sơ mới thì app dừng, ${viecSau}`
+      : A.khiXong === 'tat' ? 'Tắt máy chỉ cho lần này; trước khi tắt có 60 giây để huỷ' : '';
+    $('goiYXong').hidden = !goiY;
+    chu($('goiYXong'), goiY);
     if (document.activeElement !== $('oXacNhan')) $('oXacNhan').checked = !!A.xacNhan;
+    if (!captchaDangDoi && document.activeElement !== $('oCaptchaTuDong')) $('oCaptchaTuDong').checked = !!A.captchaTuDong;
+    $('oCaptchaTuDong').disabled = captchaDangDoi;
     const coLd = A.luong.some((l) => l.vaiTro === 'ld' && l.trangThai !== 'chua-mo');
     $('dongChon').classList.toggle('co', !!chon.length);
     ghi($('dongChon'), chon.length
       ? `Chỉ chạy TB ${esc(chon.slice(0, 8).join(', '))}${chon.length > 8 ? '…' : ''}${d.dangChay ? '' : ' <button class="nut chu">Bỏ chọn</button>'}${coLd ? '<br>Luồng Lãnh đạo vẫn ký mọi hồ sơ đang ở bước 3.' : ''}`
-      : d.dangChay || !b1 || !conViec ? '' : 'Muốn thử vài TB trước: tích ô đầu dòng ở bảng TB.');
+      : '');
   }
 
   // số phiên bản đang chạy: cạnh tên app (bấm → trang Cài đặt, có ghi bản này sửa gì, mở lúc nào)
@@ -617,15 +715,45 @@
     n.hidden = !A.ban;
     n.classList.toggle('cu', !!A.banMoi);
     chu(n, `Bản ${A.ban}`);
-    const t = A.banMoi ? `Trên máy đã có bản ${A.banMoi.ban}, app chưa đổi sang` : 'Đang là bản mới nhất trên máy';
+    const t = A.banMoi ? (A.banMoi.github ? `Đã tải bản ${A.banMoi.ban} từ GitHub, app chưa đổi sang` : `Trên máy đã có bản ${A.banMoi.ban}, app chưa đổi sang`) : 'Đang là bản mới nhất trên máy';
     const d = new Date(A.banMo || 0);
     const h = (x) => String(x).padStart(2, '0');
     const luc = `${h(d.getHours())}:${h(d.getMinutes())} ngày ${h(d.getDate())}/${h(d.getMonth() + 1)}`;
     n.title = `${t}. App mở bản này lúc ${luc}.`;
     ghi($('soBan'), A.ban ? `<b>Phiên bản đang chạy: ${esc(A.ban)}</b>${esc(t)}. App mở bản này lúc ${esc(luc)}.${A.banTin ? `<br>Bản này có: ${esc(A.banTin)}.` : ''}` : '');
+    // [app] 06.12-14 tự cập nhật qua GitHub
+    const g = A.github || {};
+    const gio = (x) => { const e = new Date(x); return `${h(e.getHours())}:${h(e.getMinutes())}`; };
+    let s = '';
+    if (g.lyDo === 'nguon') s = '<b>Cập nhật cho máy khác qua GitHub</b>Máy này là máy nguồn (thư mục có .git) nên không tải bản từ GitHub. Bạn commit + push lên GitHub (số bản trong phien-ban.json đã đổi) thì máy khác tự lên bản mới trong khoảng 10 phút, lúc app ở máy đó rảnh.';
+    else if (g.bat) {
+      const gn = g.ganNhat;
+      s = '<b>Tự cập nhật qua GitHub</b>' + (g.dang ? 'Đang kiểm / tải bản mới…'
+        : g.san ? `Đã tải bản ${esc(g.san.ban)} (${g.san.soTep} tệp đổi, đã chạy thử được) – app rảnh thì thay tệp rồi tự khởi động lại.`
+        : g.kiemLuc ? `Kiểm lúc ${gio(g.kiemLuc)}: ${gn ? `trên GitHub là bản ${esc(gn.ban)}${gn.ban === A.ban ? ' – máy này đã mới nhất' : g.cuHon ? ' – cũ hơn máy này, giữ bản trên máy' : ''}` : 'chưa đọc được GitHub'}.`
+        : 'App mở được 1 phút thì kiểm lần đầu, rồi 10 phút một lần.')
+        + (!g.dang && g.kiemLuc && g.henLuc > Date.now() ? ` Lần kiểm tới ${gio(g.henLuc)}.` : '')
+        + (g.loi ? `<br><span class="nho can">${esc(g.loi)}</span>` : '');
+    }
+    ghi($('ghBan'), s);
+    $('ghBan').hidden = !s;
+    $('nutKiemGh').hidden = !g.bat;
+    $('nutKiemGh').disabled = !!g.dang;
   }
 
+  // [app] 06.12-10: thanh đỏ đếm ngược tắt máy (tự đếm mỗi giây)
+  let tatMayBip = 0;
+  function veTatMay() {
+    if (!$('tatMay')) return; // trang “Mở app bằng …exe” không có thanh này
+    const con = A && A.tatMay ? Math.max(0, Math.ceil((A.tatMay - Date.now()) / 1000)) : -1;
+    $('tatMay').hidden = con < 0;
+    ghi($('tatMay').querySelector('p'), con < 0 ? '' : `<b>Xong việc – máy tự tắt sau ${con} giây.</b><small>Chrome các luồng đã đóng. Muốn dùng máy tiếp thì bấm Huỷ tắt máy.</small>`);
+    if (con >= 0 && tatMayBip !== A.tatMay) { tatMayBip = A.tatMay; bip(); }
+  }
+  setInterval(veTatMay, 1000);
+
   function veBao() {
+    veTatMay();
     const m = A.banMoi;
     $('banMoi').hidden = !m;
     $('nutCapNhat').hidden = !!(m && m.ngay);
@@ -684,15 +812,6 @@
   });
 
   const khopTim = (t, q) => !q || String(t.so).toLowerCase().includes(q) || String(t.soBienNhan || '').toLowerCase().includes(q);
-  function veBanDo() {
-    const n = A.tb.length;
-    $('banDo').className = n > 130 ? 'nho' : n > 44 ? 'vua' : '';
-    const chon = new Set(A.chon || []);
-    veDs($('banDo'), A.tb.map((t) => ({
-      k: String(t.so), h: esc(t.so), t: `TB ${t.so}: ${tenTt(tt(t))}${tt(t) === 'hoan' ? ` ở bước ${t.buocSo}` : ''}${phu(t) ? ` (${PHU[phu(t)].toLowerCase()})` : ''}${t.buoc ? ' – ' + sach(t.buoc) : ''}${t.vanDe ? '\n' + sach(t.vanDe) : ''}`,
-      c: `o-tb t-${tt(t)}${phu(t) ? ' g-' + phu(t) : ''}${khop(t, loc) ? '' : ' mo-di'}${chon.has(String(t.so)) ? ' tich' : ''}${xem === String(t.so) ? ' xem' : ''}`,
-    })));
-  }
 
   function veTb() {
     const q = $('timTb').value.trim().toLowerCase();
@@ -702,7 +821,16 @@
       .filter(([k, , n]) => n || k === loc || k === 'tat-ca' || k === 'xong' || BUOC[k])
       .map(([k, t, n]) => ({ k, t: BUOC[k] || '', c: PHU[k] ? 'kem' : '', h: `${k === 'tat-ca' ? '' : PHU[k] ? `<i class="cham g-${k}"></i>` : muc(k)}${t} <b>${n}</b>` })), 'button');
     for (const b of $('locTb').children) b.setAttribute('aria-pressed', String(b.dataset.k === loc));
-    const ds = A.tb.filter((t) => khop(t, loc) && khopTim(t, q));
+    // [app] 06.12-10: lọc Tạm hoãn → các nhóm lý do (bấm tên nhóm = chỉ xem nhóm đó; nhóm làm lại được có nút Làm tiếp cả nhóm)
+    const nh = loc === 'hoan' ? Object.entries(A.nhomHoan || {}).map(([k, g]) => [k, g, A.tb.filter((t) => tt(t) === 'hoan' && t.nhom === k).length]).filter((x) => x[2]) : [];
+    if (locHoan && !nh.some((x) => x[0] === locHoan)) locHoan = '';
+    $('nhomHoan').hidden = !nh.length;
+    veDs($('nhomHoan'), nh.map(([k, g, n]) => ({
+      k, c: 'nhom' + (k === locHoan ? ' on' : ''), t: g.giai,
+      h: `<button class="nhom-ten" data-nhom="${esc(k)}" aria-pressed="${k === locHoan}"><b>${n}</b>${esc(g.ten)}</button>` +
+        (g.lai ? `<button class="nut" data-lainhom="${esc(k)}">${ico('chay')}Làm tiếp ${n} TB</button>` : `<small>${esc(g.giai)}</small>`),
+    })));
+    const ds = A.tb.filter((t) => khop(t, loc) && khopTim(t, q) && (loc !== 'hoan' || !locHoan || t.nhom === locHoan));
     const chon = new Set(A.chon || []);
     const nChon = ds.filter((t) => chon.has(String(t.so))).length;
     $('chonHet').checked = !!ds.length && nChon === ds.length;
@@ -747,9 +875,6 @@
     if (cuoi) el.scrollTop = el.scrollHeight;
   }
   function veNhatKy() {
-    const c = A.nhatKy[A.nhatKy.length - 1];
-    chu($('nkCuoi'), c ? `${c.luc}  ${c.luong ? c.luong + ' ' : ''}${c.tb ? 'TB ' + c.tb + ': ' : ''}${boHinh(c.noiDung)}` : '');
-    if (trang === 'tong' && $('nhatDuoi').open) veNk($('dsNk'), A.nhatKy.slice(-200));
     if (trang === 'nhatky') {
       const q = $('timNk').value.trim().toLowerCase();
       veNk($('nkDay'), (locNk === 'loi' ? A.loi : A.nhatKy).filter((d) => !q || `${d.luong} tb ${d.tb} ${d.noiDung}`.toLowerCase().includes(q)));
@@ -763,6 +888,18 @@
 
   function veCaiDat() {
     const f = $('formCaiDat');
+    // [app] 06.12-11 tình trạng mật khẩu tự đăng nhập
+    const mk = A.matKhau || {};
+    for (const [vt, Vt] of [['cv', 'Cv'], ['ld', 'Ld']]) {
+      const sai = mk['sai' + Vt];
+      const hong = mk['hong' + Vt];
+      const t = $('mkTt' + Vt);
+      chu(t, sai ? `VBDLIS báo: ${sai} – lưu lại mật khẩu đúng` : hong ? '3 lần liền chưa vào được – lưu lại để app thử ngay' : mk[vt] ? 'Đã lưu – gõ mật khẩu mới để đổi' : 'Chưa lưu');
+      t.classList.toggle('can', !!(sai || hong));
+      t.classList.toggle('co', !!mk[vt] && !sai && !hong);
+      document.querySelector(`[data-xoamk="${vt}"]`).hidden = !mk[vt];
+      $('mk' + Vt).placeholder = mk[vt] ? '••••••• (đã lưu)' : 'Gõ mật khẩu';
+    }
     if (suaCd || f.contains(document.activeElement)) return;
     for (const [k, v] of Object.entries(A.caiDat || {})) if (f.elements[k]) f.elements[k].value = v;
   }
@@ -792,7 +929,6 @@
     veBuoc();
     veBao();
     veDocSo();
-    veBanDo();
     veTb();
     if (trang === 'dulieu') veKiemTra();
     veNhatKy();
@@ -817,18 +953,24 @@
   }
   setInterval(() => { if (A && A.banMoi) veBao(); }, 5000);
   let banDau = null; // bản app lúc mở bảng: app đã khởi động lại bằng bản khác → tải lại bảng
+  // [app] 06.12-12: bảng ở trong cửa sổ app riêng (VBDLIS Tự Động.exe, WebView2) → báo cửa sổ: app đang chạy hay không (đóng cửa sổ lúc đang chạy
+  // → app xuống khay đồng hồ), app đã thoát (cửa sổ tự đóng). Mở bằng Chrome thì không có chrome.webview – bỏ qua
+  let voChay = '';
+  const baoVo = (s) => { try { if (window.chrome && window.chrome.webview) window.chrome.webview.postMessage(s); } catch {} };
   function noi() {
     const es = new EventSource('/api/su-kien?t=' + encodeURIComponent(MA));
     es.addEventListener('anh', (e) => {
       A = JSON.parse(e.data);
       if (banDau == null) banDau = A.ban;
       else if (banDau !== A.ban) return location.reload();
+      const ch = A.dieuKhien && A.dieuKhien.dangChay ? 'chay:1' : 'chay:0';
+      if (ch !== voChay) { voChay = ch; baoVo(ch); }
       veBan();
       chu($('ketNoi'), 'đã nối');
       $('ketNoi').className = 'ket-noi on';
       ve();
     });
-    es.addEventListener('thoat', () => { es.close(); het('App đã thoát', 'Có thể đóng cửa sổ này.'); });
+    es.addEventListener('thoat', () => { es.close(); het('App đã thoát', 'Có thể đóng cửa sổ này.'); baoVo('thoat'); });
     es.onerror = () => {
       if (!$('ketNoi')) return;
       chu($('ketNoi'), 'mất kết nối, đang nối lại…');

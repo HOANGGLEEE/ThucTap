@@ -2290,7 +2290,7 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
         : h.stop || h.hard || h.noted || S.userStopAt
           ? 'đã dừng – xem bảng điền, xong tắt rồi bật lại 🤖'
           : h.cap
-            ? 'chờ bạn xác nhận “không phải người máy” (tiện ích không tự giải) – xác nhận xong 🤖 tự làm tiếp'
+            ? 'chờ xác nhận “không phải người máy” – xác nhận xong 🤖 tự làm tiếp'
             : h.dlg
             ? 'chờ bạn trả lời hộp hỏi – trả lời xong 🤖 làm tiếp'
             : HOLD_TXT.err;
@@ -11466,7 +11466,7 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
         stopNeed();
       };
       if (captchaState() && !captchaState().solved)
-        await capWait('cửa sổ có ô “Tôi không phải là người máy” chưa xác nhận – bạn tích ô đó (tiện ích không tự giải); xác nhận xong 🤖 tự bấm “Cập nhật”');
+        await capWait('cửa sổ cần xác nhận “Tôi không phải là người máy” – xác nhận xong 🤖 tự bấm “Cập nhật”');
       // bạn cho phép tự bấm: đúng hồ sơ, đủ 2 dòng có tập tin → Cập nhật → chờ Lưu kho mở lại có hồ sơ quét đủ 2 loại
       let t0 = Date.now();
       S.armedScan = null;
@@ -11479,7 +11479,7 @@ details>summary{cursor:pointer;color:#0f766e;margin:2px 0}
         const d = pageDialog();
         if (d && captchaText(`${d.title || ''} ${d.text || ''}`)) {
           // “Xác thực người dùng – không phải người máy”: KHÔNG bấm Đóng, không tự giải → chờ bạn đóng hộp + xác nhận, rồi bấm Cập nhật lại
-          await capWait('trang báo cần xác nhận “không phải người máy” (tiện ích không tự giải) – xác nhận xong trang tự lưu, 🤖 làm tiếp');
+          await capWait('trang báo cần xác nhận “không phải người máy” – xác nhận xong trang tự lưu, 🤖 làm tiếp');
           // [app] 04.12-37: xác nhận xong VBDLIS tự gửi lại lệnh lưu → chờ tới 15 giây: trang báo “Cập nhật thành công” / cửa sổ Hồ sơ quét đóng = đã lưu, không bấm
           // nữa (bấm ngay có thể lưu hai lần). Cửa sổ Hồ sơ quét vẫn mở, không có câu thành công (bạn bấm Đóng hộp, không xác nhận) → bấm “Cập nhật” lại
           const tq = Date.now();

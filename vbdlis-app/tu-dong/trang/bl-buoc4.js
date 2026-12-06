@@ -319,7 +319,7 @@
           title: 'VBDLIS – cần bạn xác nhận không phải người máy',
         });
       } catch (e) {}
-      c.wait(`cửa sổ ${what} cần xác nhận “Tôi không phải là người máy” – bạn tích ô đó (tiện ích không tự giải); xong 🤖 tự làm tiếp`);
+      c.wait(`cửa sổ ${what} cần xác nhận “Tôi không phải là người máy” – xác nhận xong 🤖 tự làm tiếp`);
       const tw = Date.now();
       let quiet = 0;
       for (;;) {

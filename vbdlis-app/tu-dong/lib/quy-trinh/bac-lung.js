@@ -328,6 +328,7 @@ async function chayCu(ctx) {
     try {
       let n = null;
       try { n = await docNhip(); treoTu = 0; } catch { if (!treoTu) treoTu = Date.now(); }
+      if (n && /authen\.mplis\.gov\.vn|\/account\/login/i.test(n.u || '') && ctx.dangNhapLai) ctx.dangNhapLai(); // [app] 06.12-11: tự đăng nhập lại
       let x = { khoa: '' };
       let cau = '';
       const can = tr.can;

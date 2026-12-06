@@ -1,0 +1,36 @@
+VBDLIS TỰ ĐỘNG – CÀI TRÊN MÁY KHÁC
+====================================
+
+Cần có (một lần)
+----------------
+1. Windows 10 hoặc 11.
+2. Node.js bản LTS: tải ở https://nodejs.org, bấm Next đến hết. Thiếu Node.js thì app báo khi mở.
+3. Google Chrome (không có Chrome thì app dùng Microsoft Edge sẵn trong Windows).
+
+Cài
+---
+1. Giải nén gói vào một thư mục cố định, ví dụ C:\VBDLIS. Không để trong Downloads rồi xoá nhầm.
+2. Mở thư mục vừa giải nén, chạy “VBDLIS Tự Động.exe”.
+   Lần đầu Windows có thể hiện “Windows protected your PC” (Windows đã bảo vệ máy tính của bạn) vì exe chưa ký số:
+   bấm “More info” (Thông tin khác) → “Run anyway” (Vẫn chạy).
+3. Muốn mở nhanh: lúc app đang mở, chuột phải biểu tượng app trên thanh tác vụ → “Pin to taskbar” (Ghim vào thanh tác vụ).
+
+Lần đầu dùng
+------------
+1. Chọn đơn vị ở trên cùng (Phường Việt Yên / Xã Bắc Lũng). Trang Cài đặt: gõ tên đăng nhập VBDLIS của chuyên viên và lãnh đạo.
+   Muốn app tự đăng nhập lại khi VBDLIS đăng xuất: gõ mật khẩu ở mục “Tự đăng nhập lại” rồi bấm Lưu
+   (mật khẩu được mã hoá bằng tài khoản Windows của máy đó, chỉ máy đó đọc được).
+2. Đăng nhập VBDLIS trong cửa sổ Chrome của từng luồng. VBDLIS hỏi mã Google Authenticator thì tự nhập mã;
+   tích “Ghi nhớ thiết bị trong 24 giờ” để 24 giờ đó không bị hỏi lại.
+3. Khung Dữ liệu → “Đổi đợt…”: chọn thư mục dữ liệu đợt (du-lieu.csv + thư mục file), rồi bấm Chạy.
+
+Dữ liệu riêng của mỗi máy (tài khoản, tiến độ, nhật ký, hồ sơ Chrome các luồng) nằm ở %USERPROFILE%\VBDLIS-App,
+không nằm trong thư mục app – thay / cài lại app không mất tiến độ.
+
+Cập nhật
+--------
+App tự cập nhật qua GitHub: khoảng 10 phút một lần app xem có bản mới không. Có bản mới thì app tải các tệp đã đổi,
+kiểm mã từng tệp, chạy thử; được thì lúc app rảnh (không chạy, bạn không thao tác 20 giây) app thay tệp và tự khởi động lại.
+Đang chạy thì chờ hết lượt, hoặc bấm “Cập nhật ngay” trên thanh xanh. Cửa sổ Chrome các luồng và tiến độ giữ nguyên.
+Xem / kiểm ngay: trang Cài đặt → mục “Tự cập nhật qua GitHub” → “Kiểm tra bản mới trên GitHub”.
+Máy cần vào được mạng (github.com). Bản cũ cất ở %USERPROFILE%\VBDLIS-App\cap-nhat\cu-<số bản>.

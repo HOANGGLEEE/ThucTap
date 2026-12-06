@@ -209,7 +209,7 @@ sua('captcha xong', `          if (!pageDialog() && (cs ? cs.solved : USER.at > 
 `);
 sua('captcha bấm lại', `          await capWait('trang báo cần xác nhận “không phải người máy” – bạn bấm Đóng hộp báo rồi tích ô “Tôi không phải là người máy” (tiện ích không tự giải); xác nhận xong 🤖 tự bấm “Cập nhật” lại');
           const cap2 = scanScreen() === 'hsq' ? visIn('#btnCapNhatHoSoQuet') : null;
-`, `          await capWait('trang báo cần xác nhận “không phải người máy” (tiện ích không tự giải) – xác nhận xong trang tự lưu, 🤖 làm tiếp');
+`, `          await capWait('trang báo cần xác nhận “không phải người máy” – xác nhận xong trang tự lưu, 🤖 làm tiếp');
           // [app] 04.12-37: xác nhận xong VBDLIS tự gửi lại lệnh lưu → chờ tới 15 giây: trang báo “Cập nhật thành công” / cửa sổ Hồ sơ quét đóng = đã lưu, không bấm
           // nữa (bấm ngay có thể lưu hai lần). Cửa sổ Hồ sơ quét vẫn mở, không có câu thành công (bạn bấm Đóng hộp, không xác nhận) → bấm “Cập nhật” lại
           const tq = Date.now();

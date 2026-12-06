@@ -1,5 +1,5 @@
 'use strict';
-// Nạp + kiểm dữ liệu TB Xã Bắc Lũng – theo đặc tả spec-du-lieu.md (bộ luật P01…P45; P09, P10 giữ nghĩa như app mẫu):
+// Nạp + kiểm dữ liệu TB Xã Bắc Lũng – theo đặc tả spec-du-lieu.md (bộ luật P01…P45, thêm P46 04.12-48; P09, P10 giữ nghĩa như app mẫu):
 //  - file dữ liệu: CSV (UTF-16 / UTF-8 / windows-1258; Tab ; ,) hoặc XLSX cùng cột (TB, Dòng, Tiến độ, Họ tên, … = du-lieu.csv của skill);
 //  - gom TB: ô TB trống = TB hàng trên; Dòng n / c / t (Người nộp / Chủ / Thửa); chuẩn hoá CCCD, năm sinh, giới tính, diện tích…;
 //  - thư mục file ký số: CHUACOGIAY_07498_<tờ>_<thửa>-TB_signed.pdf / …-don_signed.pdf (skill) hoặc tên gốc TBT <tờ>_<thửa>.pdf,
@@ -163,6 +163,22 @@ const thon = (dc) => {
   for (const p of String(dc || '').split(',')) { const s = p.trim(); if (/^thon\s+\S/.test(fold(s))) return s; }
   return '';
 };
+// [app] 04.12-48 (trang thật 05/12 17:51, TB 12232b: địa chỉ “Trung Lan, xã Bắc Lũng, Bắc Ninh” – thiếu chữ “Thôn”, bảng điền / bộ máy Bắc Lũng
+// không lấy được thôn → “dữ liệu chưa đủ cho bước nhập đơn”, ⏸): địa chỉ Bắc Lũng mà đoạn đầu chỉ là tên riêng (chữ, 1–4 tiếng) ngay trước
+// “xã Bắc Lũng” ở địa chỉ người nộp / chủ (nơi ở) → thêm “Thôn ” như các TB khác (“Thôn Trung Lan, xã Bắc Lũng”); địa chỉ thửa không đụng
+// (thường là tên xứ đồng: “Cửa Nghè, xã Bắc Lũng”). Tên thôn vẫn được đối chiếu danh mục Tổ dân phố của trang
+// (không có trong danh mục thì 🤖 dừng báo rõ, không chọn bừa). Đoạn đầu là số nhà / xóm / tổ / khu / đơn vị hành chính thì để nguyên.
+const DV_DAU = /^(xa|phuong|thi tran|thi xa|huyen|quan|tinh|thanh pho|tp)\b/;
+const THON_DAU = /^(thon|xom|tdp|to dan pho|to|khu pho|khu|ban|lang|ap|doi|cum|so|ngo|ngach|duong|pho)\b/;
+function themThonBl(dc) {
+  const s = String(dc == null ? '' : dc);
+  const i = s.indexOf(',');
+  if (i < 0 || !/^xa bac lung\b/.test(fold(s.slice(i + 1)))) return s;
+  const a = s.slice(0, i).normalize('NFC').replace(/\s+/g, ' ').trim();
+  const fa = fold(a);
+  if (!fa || !/^[a-z ]+$/.test(fa) || fa.split(' ').length > 4 || DV_DAU.test(fa) || THON_DAU.test(fa)) return s;
+  return 'Thôn ' + a + s.slice(i);
+}
 
 // ---------------- file ký số ----------------
 const normTen = (s) => boDau(s).toLowerCase().replace(/\s+/g, ' ').trim();
@@ -291,6 +307,11 @@ function docTb(file, kt, dem) {
     if (!xlText(h.dong)) dem.P43doan++;
     const loai = loaiDong(h.dong, h);
     if (!loai) { tb.loiDong.push(`${viTri}: cột Dòng ghi “${h.dong}”`); continue; }
+    // [app] 04.12-48: P46 – chỉ địa chỉ người nộp / chủ (nơi ở); địa chỉ thửa thường là tên xứ đồng (“Cửa Nghè, xã Bắc Lũng”) – để nguyên
+    if ((loai === 'nop' || loai === 'chu') && h.diaChi) {
+      const m = themThonBl(h.diaChi);
+      if (m !== h.diaChi) { h.diaChi = m; (dem.P46 || (dem.P46 = new Set())).add(so); }
+    }
     for (const k of O_TB) {
       if (!h[k] || (k === 'nguonGoc' || k === 'thoiHan')) continue;
       if (tb.o[k] == null) tb.o[k] = h[k];
@@ -307,6 +328,10 @@ function docTb(file, kt, dem) {
     }
   }
   if (!tbMap.size) throw new Error(`P01 – không đọc được file dữ liệu “${ten}”: không có hàng dữ liệu TB nào`);
+  if (dem.P46 && dem.P46.size) {
+    const ds = [...dem.P46];
+    kt('P46', 'chuan-hoa', '', '', `P46 – thêm chữ “Thôn” trước tên thôn ở địa chỉ thiếu chữ này (vd. “Trung Lan, xã Bắc Lũng” → “Thôn Trung Lan, xã Bắc Lũng”) – ${ds.length} TB: ${ds.slice(0, 12).join(', ')}${ds.length > 12 ? '…' : ''}`);
+  }
   return { tbMap, trang };
 }
 

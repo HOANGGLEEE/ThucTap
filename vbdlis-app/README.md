@@ -4,8 +4,9 @@ App riêng trên Windows để nhập hồ sơ đất **Phường Việt Yên** 
 thư mục TB, **không cần cài extension**: app tự mở nhiều Chrome chạy song song và điều khiển trang qua cổng gỡ lỗi của Chrome (CDP), có
 bảng điều khiển riêng: ba bước Dữ liệu → Cửa sổ Chrome → Chạy, bản đồ TB, kiểm dữ liệu trước khi chạy, nhật ký, thời gian còn lại.
 
-- **Đăng nhập, mật khẩu, captcha: bạn tự làm** trong cửa sổ Chrome của từng luồng. App không lưu, không gõ mật khẩu, không giải
-  captcha – gặp captcha / hết phiên thì luồng đó dừng, bảng điều khiển báo (kèm tiếng), bạn làm xong app tự chạy tiếp.
+- **CAPTCHA kéo mảnh ghép đã tích hợp**: khi luồng đang chạy và **Tự giải CAPTCHA kéo** bật (mặc định), app tự phát hiện, chờ ảnh ổn định rồi thử kéo.
+  CAPTCHA loại khác hoặc chưa xử lý được vẫn chờ bạn; app chỉ tiếp tục quy trình khi điều kiện xác thực hiện có của trang đã được giải quyết.
+- **Đăng nhập và mật khẩu: bạn tự làm** trong cửa sổ Chrome của từng luồng. App không lưu hay gõ hộ mật khẩu. Hết phiên thì luồng chờ bạn đăng nhập lại.
 - Thao tác trong trang dùng lại phần đã chạy ổn trên trang thật (chép vào app: `tu-dong/trang/`): Phường Việt Yên chạy **nguyên bảng
   điền của tiện ích** trong từng cửa sổ (tab Trường, ⚡ Soát loạt, tạm hoãn, làm tiếp… như cũ). Xã Bắc Lũng: đợt có file `KH 2959.07498…` chạy **cùng bảng điền
   đó, giống hệt Việt Yên** (03/12); đợt cũ và hồ sơ tồn đọng chạy bộ máy Bắc Lũng.
@@ -24,6 +25,29 @@ bảng điều khiển riêng: ba bước Dữ liệu → Cửa sổ Chrome → 
 | Mất file tiến độ | – | có bản sao, tự lấy lại; không chắc thì không cho chạy (khỏi tiếp nhận trùng) |
 | Chrome / máy tắt ngang | mở lại tab, bật 🤖 | mở lại app, bấm Chạy → làm tiếp từ chỗ dở |
 | Có bản mới | phải ↻ tiện ích + F5 | tự khởi động lại, Chrome vẫn mở, giữ đăng nhập |
+
+## CAPTCHA kéo tích hợp
+
+- Không cần cài thêm extension. Mở app bằng **`VBDLIS Tự Động.exe`** như trước, mở Chrome của các luồng, đăng nhập và bấm **Chạy**.
+- Công tắc **Tự giải CAPTCHA kéo** ở bước **3 Chạy** được bật mặc định và được ghi nhớ. Có thể tắt/bật ngay cả khi app đang chạy.
+  Trong **Cài đặt → Cách chạy** cũng có cùng lựa chọn; lưu các cài đặt chung khi app đã dừng.
+- Trạng thái CAPTCHA hiện dưới từng luồng L1, L2… khi có CAPTCHA, có lỗi hoặc vừa thử xử lý. Rê chuột lên dòng này để đọc đầy đủ thông báo.
+  Dòng đã gửi thao tác hoặc hộp đã đóng không tự được tính là website xác thực thành công.
+- Bộ giải hỗ trợ thanh kéo mảnh ghép hai canvas của VBDLIS; không xử lý ô reCAPTCHA / bài chọn ảnh khác. Chưa xử lý được thì luồng vẫn chờ bạn
+  theo cơ chế sẵn có; bạn có thể tắt công tắc rồi tự kéo trong cửa sổ Chrome. Đăng nhập vẫn do bạn thực hiện.
+- Mỗi ảnh chỉ được thử theo giới hạn của bộ theo dõi; không tự kéo lặp liên tục cùng ảnh. Khi bạn thao tác trong cửa sổ hoặc luồng bị tạm dừng,
+  bộ giải dừng lượt đang kéo. App, Chrome và tab phải còn hoạt động để tiếp tục theo dõi; đây không phải dịch vụ chạy trên máy chủ.
+- Nếu đã cài **CART3R Slider CAPTCHA** riêng, **tắt tự động của tiện ích trên website này** trước khi dùng bộ giải của app, tránh hai bộ kéo cùng lúc.
+
+**Cập nhật từ gói app cũ:**
+
+1. Dừng công việc đang chạy, vào **Cài đặt → Thoát app**. Chỉ đóng cửa sổ bảng điều khiển chưa chắc đã tắt tiến trình app.
+2. Giải nén gói mới, chép nội dung thư mục **`vbdlis-app`** đè vào đúng thư mục mã app đang dùng. Giữ đầy đủ thư mục `tu-dong` cạnh file exe.
+3. Mở lại **`VBDLIS Tự Động.exe`**. File khởi động được giữ nguyên; không phải tạo hoặc cài một tiện ích mới.
+4. Kiểm tra công tắc **Tự giải CAPTCHA kéo** bật rồi chạy luồng như trước. Nếu đang có tiện ích CART3R riêng, tắt tự động của tiện ích đó.
+
+Dữ liệu chạy, tiến độ và hồ sơ Chrome vẫn ở `%USERPROFILE%\VBDLIS-App`, tách khỏi thư mục mã app.
+Bản tích hợp được kiểm tra bằng mã và mô hình; chưa xác nhận tỷ lệ giải thành công trên website thực tế.
 
 ## Cần có trên máy
 
@@ -59,7 +83,7 @@ bấm nhãn đó sang trang Cài đặt: bản này có gì, app mở bản này
   xem các TB đó), bảng TB, nhật ký (bấm để gập / mở).
 - **Bấm một ô hoặc một dòng TB** → ngăn chi tiết: trạng thái, vấn đề, người nộp, chủ, thửa, file, các nút Đổi trạng thái / Làm tiếp / Xem ảnh lúc lỗi.
   **Esc** = đóng ngăn. Nút **⋯** cuối dòng hoặc bấm phải = cùng các việc đó.
-- **Thanh vàng phía trên** = luồng cần bạn (captcha, hết phiên, câu hỏi xác nhận). **Thanh đỏ** = app chưa cho chạy.
+- **Thanh vàng phía trên** = luồng cần bạn (CAPTCHA chưa xử lý được, hết phiên, câu hỏi xác nhận). **Thanh đỏ** = app chưa cho chạy.
 - Trang **Dữ liệu** (lỗi và cảnh báo P01…P45, dữ liệu từng TB), **Nhật ký** (lọc “Cần chú ý”, tìm chữ), **Cài đặt**. Sáng / tối theo Windows.
 
 ## Trạng thái TB: Bước 1 → Bước 5 (03/12)
@@ -149,7 +173,7 @@ Trạng thái = bước của hồ sơ trên VBDLIS, **TB đang ở bước nào
      mã xã, số biên nhận, ngày tiếp nhận (ngày app Lưu hồ sơ tiếp nhận), ngày thông báo (cột “Ngày thông báo” của file dữ liệu nếu có, không thì đọc trên
      file TBXN / TB của thửa – file ảnh quét như TBXN Việt Yên thì để trống), họ tên chủ, tờ, thửa, diện tích, loại đất; TB xen kẽ nền xám / trắng; dòng
      cuối “TỔNG CỘNG: <số hồ sơ> hồ sơ – <số thửa> thửa” + tổng diện tích. Không ghi số giấy tờ. Việt Yên dùng cùng cách.
-   - Luồng cần bạn (captcha, hết phiên) → cửa sổ Chrome của luồng đó tự hiện ra, bạn làm xong app tự chạy tiếp.
+   - Luồng cần bạn (CAPTCHA chưa xử lý được, hết phiên) → cửa sổ Chrome của luồng đó tự hiện ra, bạn làm xong app tự chạy tiếp.
 
 **App tự qua các chỗ đứng (02/12)** – không ai trả lời thì app không chờ mãi:
 
@@ -161,7 +185,7 @@ Trạng thái = bước của hồ sơ trên VBDLIS, **TB đang ở bước nào
 - **Máy không tự ngủ** lúc đang chạy (màn hình vẫn tắt được; đóng nắp laptop thì máy vẫn ngủ).
 - **Thông báo Windows** (góc phải màn hình, cả khi đã đóng bảng điều khiển): luồng cần bạn quá 8 giây → thông báo nằm lại tới khi bạn đóng hoặc luồng chạy tiếp; app nghỉ vì
   nhiều lỗi; hết lượt. Windows ghi nguồn là “Windows PowerShell”. Tắt / thử ở tab **Cài đặt**.
-- **Vẫn phải có bạn**: captcha, đăng nhập lại khi hết phiên, cửa sổ Chrome đã đóng, TB thiếu file, tài khoản sai ở luồng Lãnh đạo, 🤖 bạn tự tắt trong cửa sổ.
+- **Vẫn phải có bạn**: CAPTCHA ngoài loại hỗ trợ hoặc chưa xử lý được, đăng nhập lại khi hết phiên, cửa sổ Chrome đã đóng, TB thiếu file, tài khoản sai ở luồng Lãnh đạo, 🤖 bạn tự tắt trong cửa sổ.
 
 **Lưu ý nhiều Chrome**: các Chrome chuyên viên của một đơn vị dùng **chung một tài khoản** (tài khoản trong Cài đặt – app không chạy nhầm
 tài khoản khác). Chưa thử trên trang thật xem VBDLIS có cho một tài khoản mở ở nhiều cửa sổ không: nếu cửa sổ này đăng nhập làm cửa sổ kia bị
@@ -397,7 +421,7 @@ trống thì bấm lấy lại ngay (tới 3 lần mỗi hồ sơ); bấm Chạy
   vào ô tìm nhanh như trước. Đã thử trên giả lập (khung làm theo mã trang thật trong bộ nhớ đệm của Chrome); chưa thử trên trang thật.
 - 04.12-17: (bạn: “sao tìm tên xong lại tìm gì nữa” → “Chỉ tìm tên”) Khung Tìm kiếm nâng cao chỉ tìm theo Họ tên người nộp / chủ của TB; bỏ phần
   tìm thêm theo Số giấy tờ (CCCD) và Số tờ + Số thửa của 04.12-16. Đã thử trên giả lập.
-- 04.12-18: (bạn gửi ảnh: Tìm nâng cao theo tên “Đoàn Thanh Vân” ra 1 hồ sơ ở “2. Chuyên viên” – “ra đây nhưng nó lại bỏ đi”) Bắc Lũng nhận cả
+- 04.12-18: (bạn gửi ảnh: Tìm nâng cao theo tên “<họ tên chủ>” ra 1 hồ sơ ở “2. Chuyên viên” – “ra đây nhưng nó lại bỏ đi”) Bắc Lũng nhận cả
   hồ sơ đang ở bước 1 hoặc 2 cho TB chờ nhận hồ sơ (trước chỉ nhận dòng bước 4): chọn dòng, đọc khung “Thông tin hồ sơ” bên phải (thửa / tên file /
   CCCD / tên người nộp chỉ 1 người trong dữ liệu); đúng một TB thì ghi số biên nhận cho TB đó, đổi TB về đúng bước trên trang rồi làm tiếp như thường
   (bước 2: nhập đơn → chuyển lãnh đạo; bước 1: chuyển bước 2 trước). Tên gần giống / thửa lạ → không nhận. TB Bước 2 chưa có số (nếu có) cũng được tìm
@@ -451,7 +475,7 @@ trống thì bấm lấy lại ngay (tới 3 lần mỗi hồ sơ); bấm Chạy
   nhưng chưa đủ dấu thửa đã tồn tại → bỏ ⏸, thử lại các thửa chưa chắc” (04.12-24) không còn mốc giờ 12:00: áp cho mọi TB như vậy, tối đa 2 lần mỗi TB
   (lần thứ 3 thì TB giữ ⏸ chờ bạn). Thử trên bản sao tiến độ thật: lần 1, 2 bỏ ⏸ + chỉ giữ thửa có dấu; lần 3 giữ ⏸; đủ dấu → sang cách cũ.
 - 04.12-27: (bạn 04/12 11:47, video: hồ sơ trùng hết thửa → đóng đơn trống không lưu, mở Quy trình, tích “Đã xử lý” cả hai dòng, Chuyển tiếp, chọn
-  bgi.chuctv_baclung, Thực thi) TB vừa giao cho cách cũ vì MỌI thửa đã tồn tại → luồng làm NGAY bằng cách cũ (bước 2: không mở đơn, tích hết “Đã xử lý”,
+  tài khoản lãnh đạo, Thực thi) TB vừa giao cho cách cũ vì MỌI thửa đã tồn tại → luồng làm NGAY bằng cách cũ (bước 2: không mở đơn, tích hết “Đã xử lý”,
   chuyển lãnh đạo – đúng các bước trong video; cách này có từ 1.22.28, trang thật 03/12 TB 52), xong quay lại kiểu Việt Yên; trước đây các TB này chờ tới
   khi luồng hết việc kiểu Việt Yên. Về bước 4 vẫn Kết ISO “Không giải quyết”, Trả hồ sơ. Lúc ra bản: 29 TB khớp. Luồng mới vào (khởi động lại app…) mà
   bảng điền chưa chạy được bước nào, trang còn cửa sổ của TB không thuộc luồng → 30 giây là tải lại trang (trước 4 phút: 11:44–11:48 L2–L5 đứng yên, chỉ L1
@@ -567,6 +591,86 @@ trống thì bấm lấy lại ngay (tới 3 lần mỗi hồ sơ); bấm Chạy
   đất đã tồn tại” lúc thêm vào đơn (TB làm kiểu Việt Yên) trước đây vẫn bị ghi – nay bỏ (đợt TB 11935-12116: 615 → 516 thửa). Việt Yên: cùng file, mã xã
   07777; file TBXN Việt Yên là ảnh quét (app không đọc được ngày, OCR thử không tin được: ngày viết tay) → file dữ liệu có thể thêm cột “Ngày thông báo”
   (ghi một lần ở hàng đầu TB, dạng 14/11/2026) – app lấy cột này trước, cả Bắc Lũng.
+- 06.12-02: (trang thật 05/12 17:51, TB 12232b: địa chỉ chủ “Trung Lan, xã Bắc Lũng, Bắc Ninh” – thiếu chữ “Thôn”, app không lấy được thôn →
+  “dữ liệu chưa đủ cho bước nhập đơn”, ⏸) lúc nạp dữ liệu, địa chỉ **người nộp / chủ** Bắc Lũng mà đoạn đầu chỉ là tên riêng (chữ, 1–4 tiếng) ngay trước
+  “xã Bắc Lũng” → app thêm “Thôn ” (“Thôn Trung Lan, xã Bắc Lũng”), báo ở trang Dữ liệu mã **P46** (chuẩn hoá). Địa chỉ thửa không đụng (thường là
+  tên xứ đồng, vd. “Cửa Nghè”); tên thôn vẫn đối chiếu danh mục Tổ dân phố của VBDLIS. Thử trên 5 đợt Bắc Lũng (715 TB): chỉ TB 12232b đổi. Giữ
+  nguyên mọi phần của bản 06.12-01 (CAPTCHA kéo của bạn).
+- 06.12-03: bảng điều khiển đổi giao diện tối giản kiểu macOS, hiệu ứng **Liquid Glass**: nền dải màu loang nhẹ, các khung là kính mờ (trong,
+  nhoè nền, viền sáng phản chiếu, bóng mềm), nút / thẻ trang / chọn Xã–Phường dạng viên thuốc, màu trạng thái theo bảng màu Apple (xanh dương = các bước,
+  tím = chờ lãnh đạo, xanh lá = xong, cam = cần bạn / tạm hoãn, đỏ = lỗi), hộp hỏi và menu chuột phải làm mờ nền phía sau. Sáng / tối theo Windows;
+  tắt “Transparency effects” của Windows → khung đặc, không kính. Chỉ đổi `giao-dien/app.css` (mọi nút, chữ, chức năng giữ nguyên, kể cả công tắc CAPTCHA
+  của bạn).
+- 06.12-04: chỉnh giao diện theo 2 mẫu bạn gửi (skill SwiftUI “liquid-glass” và mô tả MockFlow “Apple Liquid Glass”): kính chỉ cho lớp điều
+  khiển (thanh trên thành thanh kính trắng, cột điều khiển, menu, hộp hỏi); số liệu / bảng / nhật ký nằm trên tấm gần trắng cho dễ đọc; không chồng kính
+  lên kính (thẻ trang, Xã/Phường là nút phân đoạn đặc); nền bạc #F2F2F7 dải màu nhẹ hơn; thẻ bo 20 px, nút bo 12 px bóng trên → dưới, biểu tượng xanh;
+  tiêu đề đậm đen, chữ thường #3C3C43; ô nhập lõm nhẹ; thêm chế độ tăng tương phản của Windows. Vẫn chỉ đổi `giao-dien/app.css`.
+- 06.12-05: nền trắng trơn (bạn chọn “nền trắng cho đơn giản basic”), kính lỏng rõ hơn: hộp hỏi, menu chuột phải và ngăn TB (khi cửa sổ hẹp
+  nó nằm đè lên bảng) là kính thật – giữa nhoè mờ, mép bẻ cong hình phía sau như thấu kính (bộ lọc SVG riêng theo kích thước từng khối, do
+  `giao-dien/kinh.js` tạo). Rê chuột: vầng sáng chạy theo con trỏ trên khối kính và mép kính gần con trỏ sáng lên; nút nổi lên, bóng sâu hơn, ánh
+  sáng trên nút theo con trỏ; giọt kính chọn trang trượt sang trang mới; hàng bảng sáng xanh nhạt. Tắt “Transparency effects” của Windows → khung
+  đặc, không bẻ cong. Đổi `giao-dien/app.css`, thêm `giao-dien/kinh.js` + một dòng nạp nó trong `index.html`; không đụng `app.js` và CAPTCHA.
+- 06.12-06: sửa vầng sáng theo chuột bị lệch khỏi khối khi cuộn cột trái bằng con lăn (chuột đứng yên): giờ nó đi theo khối khi cuộn,
+  khi cửa sổ đổi cỡ và khi bảng tự đổi, và chỉ vẽ trong phần khối đang thấy (không tràn lên thanh trên). Chỉ đổi `giao-dien/kinh.js`.
+- 06.12-07: dọn bảng điều khiển (bạn chọn “bỏ trùng + dọn ít dùng”): bỏ số TB ở tiêu đề bước 1 (đã có trong thẻ đợt và số to), bỏ dòng
+  “lỗi cứng / cảnh báo / chuẩn hoá” ở bước 1 (số cảnh báo vẫn hiện trên trang Dữ liệu), bỏ ô Nhật ký dưới bảng TB (còn trang Nhật ký), bỏ ô màu
+  các TB phía trên bảng (bảng TB và nút lọc đã có), chữ “đã nối” chỉ hiện khi mất kết nối. Chuyển vào khối “Ít dùng” ở trang Cài đặt: công tắc
+  Chạy có xác nhận, Khôi phục tiến độ từ bản sao lưu, Nạp tiến độ từ tiện ích (Việt Yên), Chọn riêng file dữ liệu / thư mục TB. Không đổi cách chạy;
+  không đụng CAPTCHA.
+- 06.12-08: dọn tiếp (bạn chọn “bỏ hết 1–5”): bỏ nút Kiểm phiên (app tự kiểm cửa sổ nào đã đăng nhập 15 giây một lần, 6 giây khi đang chạy),
+  bỏ nút Thử thông báo trong Cài đặt, bỏ dòng gợi ý “Muốn thử vài TB trước…” ở bước 3, bỏ kiểu chữ `.phu` và biểu tượng ổ khoá không còn dùng.
+  `phien-ban.json` → `noiDung` từ nay chỉ ghi điều mới của bản đó (trước cộng dồn mọi bản, ~1.500 chữ hiện ở Cài đặt và thanh “Có bản app mới”);
+  lịch sử đầy đủ ở README này. Lệnh `kiemPhien` / `thuBao` phía app vẫn giữ (app tự gọi kiemPhien), chỉ bỏ nút.
+- 06.12-09: bước 2 “Cửa sổ Chrome” có nút × cuối mỗi luồng đang mở (đóng hẳn Chrome của luồng đó) và nút “Đóng tất cả” cạnh “Mở tất cả”
+  (hỏi lại trước khi đóng) – dùng trước khi tắt máy cho đỡ phải đóng từng cửa sổ. Luồng đang chạy không đóng được (bấm Tắt ở luồng đó / Dừng an toàn
+  trước); “Đóng tất cả” khoá khi đang chạy. Lệnh mới `dongChrome` (ten rỗng = mọi luồng) dùng `_dongLuong` như cũ. Thoát app vẫn để Chrome mở.
+- 06.12-10 (bạn chọn “làm 1, 2, 3”):
+  1. Bước 3 có ô “Xong việc thì: để nguyên / đóng Chrome / đóng Chrome và tắt máy” (đổi được cả lúc đang chạy). Xong việc = lượt tự hết như cũ; có luồng
+     Lãnh đạo (luồng này không tự dừng) thì = mọi luồng chuyên viên đã ra, hàng chờ trống, 15 phút liền như vậy mà Lãnh đạo không ký thêm hồ sơ nào (TB ⏸
+     app tự thử lại sau 10 phút rơi vào khoảng này → đếm lại) → dừng an toàn → đóng Chrome. Tắt máy: đếm ngược 60 giây, thanh đỏ “Huỷ tắt máy” (chưa mở bảng
+     điều khiển thì app mở), thông báo Windows; `shutdown /s /t 0` không /f (phần mềm khác chưa lưu thì Windows hỏi); chế độ Thử không tắt thật; tắt máy chỉ
+     một lần – xong ô tự về “đóng Chrome”. App không tự cập nhật giữa lúc đếm ngược. TB chờ file / chờ bạn thì chưa phải xong việc.
+  2. “Đóng tất cả” bấm được cả lúc đang chạy: hỏi lại, dừng an toàn, các luồng dừng hẳn thì đóng (không tắt máy). Nút × từng luồng vẫn khoá khi luồng chạy.
+  3. Lọc “Tạm hoãn” → hàng nhóm theo lý do (Cửa sổ VBDLIS chậm / Vướng ở một bước / Chờ “không phải người máy” – có nút “Làm tiếp N TB” = Làm tiếp như
+     menu từng TB; Đã bấm mà chưa rõ / VBDLIS chặn – cần bạn sửa / Thửa đã tồn tại / Bạn tạm hoãn / Lý do khác – không có nút, chỉ ghi phải làm gì).
+     Bấm tên nhóm = bảng chỉ hiện nhóm đó. Luồng Lãnh đạo báo số hồ sơ đã ký hôm nay về app (`ctx.ldDem`, lib/quy-trinh/bang-dien.js).
+- 06.12-11 (bạn: “web nó hay đăng xuất tài khoản của tôi ra tôi muốn là app tự điền tài khoản mật khẩu”): Cài đặt → “Tự đăng nhập lại” có ô mật khẩu
+  chuyên viên / lãnh đạo (nút Lưu / Xoá riêng, lưu được cả lúc đang chạy, không đi theo “Lưu cài đặt”). Mật khẩu mã hoá bằng Windows DPAPI theo tài khoản
+  Windows đang dùng (lib/mat-khau.js, qua stdin của PowerShell) → cai-dat.json chỉ có chuỗi mã hoá `dv.<đơn vị>.mk.{cv,ld}`; không ghi nhật ký, bảng
+  điều khiển chỉ nhận đã lưu / chưa. Cửa sổ luồng ở trang đăng nhập (luồng rảnh: `kiemPhien`; luồng đang chạy: `ctx.dangNhapLai` trong bang-dien.js và
+  bac-lung.js) và đúng host authen.mplis.gov.vn → chọn ô, gõ bằng CDP `Input.insertText` (tên ở Cài đặt + mật khẩu), tích “Ghi nhớ đăng nhập”, bấm
+  Đăng nhập, chờ ≤ 25 giây rời trang. Một tài khoản mỗi lúc một luồng, mỗi luồng ≥ 45 giây một lần. VBDLIS báo sai mật khẩu / tài khoản bị khoá → thôi hẳn
+  tài khoản đó tới khi lưu lại mật khẩu; 3 lần liền không vào được → thôi + báo, rồi 1 giờ thử 1 lần (tránh bị khoá tài khoản). Bảng chọn ảnh của
+  reCAPTCHA hiện → không làm, đưa cửa sổ lên + báo bạn. Chế độ Thử không dùng. Thử trên trang đăng nhập giả 127.0.0.1 (36 phép thử), chưa thử trên VBDLIS.
+- 06.12-12 (bạn: “app hẳn như các app khác có được không”): “VBDLIS Tự Động.exe” là cửa sổ riêng của app (tên + biểu tượng riêng trên thanh tác vụ,
+  ghim được, lối tắt ở Start + màn hình nền), hiện bảng điều khiển bằng WebView2 (lõi Edge có sẵn trong Windows 11). Tệp WebView2 ở tu-dong\webview2:
+  gói Microsoft.Web.WebView2 1.0.4370.26 của Microsoft (nuget.org, mã băm khớp, chữ ký Microsoft; giấy phép LICENSE.txt cho phép đi kèm). Mã exe:
+  tu-dong\khoi-dong.cs, biên dịch tu-dong\tao-exe.ps1 (đóng cửa sổ app trước). Exe chạy app ẩn (`main.js --khong-mo-bang`), đọc cổng + mã ở
+  may-chu.json (đổi cổng khi khởi động lại → tự sang). Biểu tượng ở khay đồng hồ: bấm X lúc app đang chạy → cửa sổ xuống khay, app chạy tiếp (chuột
+  phải → Thoát app); không chạy → đóng hẳn (app tự thoát sau 5 phút như cũ). Mở exe lần hai → đưa cửa sổ đang mở lên. Bảng báo cửa sổ qua
+  `chrome.webview.postMessage` ('chay:1' / 'chay:0' / 'thoat'). App cần hiện bảng (`moBang`, đếm ngược tắt máy kể cả khi cửa sổ ở khay) → gọi exe
+  `--hien`; 3 lần / 30 giây hoặc exe báo máy không dùng được WebView2 (lệnh `moBang` `chrome: true`) → Chrome `--app` như cũ. Nhớ vị trí cửa sổ
+  (VBDLIS-App\tu-dong\cua-so-app.txt), nhật ký cửa sổ VBDLIS-App\tu-dong\cua-so-app.log, dữ liệu WebView2 VBDLIS-App\cua-so-app.
+- 06.12-13 (VBDLIS thật 06/12 17:58: tự đăng nhập điền đúng mật khẩu, VBDLIS hỏi tiếp “Xác thực hai bước” – mã Google Authenticator – app đếm nhầm
+  thành 3 lần hỏng và thôi): `DN_DOC` nhận màn hình mã (không còn ô mật khẩu + chữ “Xác thực hai bước / Google Authenticator / mã xác thực”) → không
+  tính là hỏng, bỏ đếm hỏng cũ, báo bạn nhập mã trong cửa sổ luồng (10 phút một lần mỗi tài khoản) + đưa cửa sổ lên, ghi chú luồng “VBDLIS hỏi mã xác
+  thực hai bước”. App không nhập mã. Tích “Ghi nhớ thiết bị trong 24 giờ” → 24 giờ đó VBDLIS không hỏi mã, app tự đăng nhập lại được. Đọc trang tối đa
+  5 giây / lần mỗi luồng; khoá “mỗi tài khoản một luồng” giờ chỉ giữ lúc gõ (06.12-12: luồng ở màn hình mã giữ khoá lúc đọc trang → L4–L6 không được
+  thử). Kiểm trên trang thật (chỉ đọc): L1/L2 màn hình mã, L4/L5 trang đăng nhập.
+- 06.12-14 (bạn: “thế tôi cập nhật máy họ cũng cập nhật thì cần cái gì” → “qua GitHub”): máy khác tự cập nhật qua GitHub
+  (tu-dong\lib\cap-nhat-github.js). 10 phút một lần (lần đầu 1 phút sau khi mở) đọc tu-dong/phien-ban.json trên kho công khai
+  HOANGGLEEE/ThucTap nhánh main (raw.githubusercontent.com). Số bản trên GitHub MỚI HƠN máy (so “ngày.tháng-số”, qua năm vẫn đúng; GitHub cũ
+  hơn = bạn chưa push → giữ bản trên máy) → 3 lần gọi API GitHub (commit mới nhất → cây gốc → cây vbdlis-app) → tải tệp nào khác máy (so mã git
+  từng tệp, tệp chỉ khác CRLF/LF không tải) theo đúng mã commit, kiểm mã từng tệp tải về, chép bản trên máy + tệp mới ra
+  VBDLIS-App\cap-nhat\thu rồi chạy `main.js --kiem-ma`. Được → lúc app rảnh (như tự cập nhật cũ: không chạy, không thao tác 20 giây, không
+  đếm ngược tắt máy; bấm “Cập nhật ngay” thì dừng an toàn rồi thay luôn) thay tệp, cất bản cũ ở VBDLIS-App\cap-nhat\cu-<bản> (giữ 3 bản),
+  phien-ban.json ghi sau cùng → phần tự cập nhật cũ khởi động lại app. Thay hỏng giữa chừng → trả lại mọi tệp đã thay. Tệp đang chạy (exe, dll)
+  → đổi tên bản cũ thành …cu-<giờ>, lần mở sau xoá (exe mới có hiệu lực lần mở cửa sổ app sau). Không xoá tệp máy khách có mà GitHub không có.
+  Lỗi mạng / tệp sai mã / mã hỏng → báo ở Cài đặt + nhật ký (mỗi lỗi một lần), cùng bản đó 30 phút sau thử lại; GitHub chặn (60 lần / giờ mỗi
+  mạng) → chờ tới giờ GitHub mở. Máy nguồn (thư mục cha của vbdlis-app có .git – máy này) không tải gì, Cài đặt ghi “máy nguồn”. Cài đặt: mục
+  “Tự cập nhật qua GitHub” + nút “Kiểm tra bản mới trên GitHub” (lệnh `kiemGithub`). HUONG-DAN-CAI-DAT.txt: cách cài trên máy khác (Node.js
+  LTS, giải nén, chạy exe). Thử: GitHub giả trên máy (45 + 15 phép thử, captcha.js giả – không chạy mã captcha của bạn) + đọc GitHub thật
+  (chỉ đọc, không thay tệp).
 
 **Bước 4 của Bắc Lũng file cách cũ, ngang tiện ích 1.22.25 + 1.22.27** (03.12-5; mới thử trên trang giả lập, chưa chạy thật):
 

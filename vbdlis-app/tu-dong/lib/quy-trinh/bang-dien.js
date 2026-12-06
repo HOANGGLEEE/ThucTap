@@ -561,7 +561,10 @@ async function chayBang(ctx, { donVi, vaiTro = 'cv', nhuVy = false }) {
       }
       if (tt && tt.chua) {
         // trang vừa chuyển / tải lại → nạp lại bảng điền
-        if (LA_DANG_NHAP(tt.u)) bat('hết phiên VBDLIS – đăng nhập lại trong cửa sổ này, app tự chạy tiếp', '');
+        if (LA_DANG_NHAP(tt.u)) {
+          bat('hết phiên VBDLIS – đăng nhập lại trong cửa sổ này, app tự chạy tiếp', '');
+          if (ctx.dangNhapLai) ctx.dangNhapLai(); // [app] 06.12-11: đã lưu mật khẩu thì app tự đăng nhập lại
+        }
         else if (/^chrome-error:/.test(tt.u)) { if (await f5({ khoa: 'mang', cho: CHO.mang }, 'mất mạng / VBDLIS không mở được')) continue; } // Chrome báo lỗi mạng
         else if (!LA_TRANG(tt.u)) bat('cửa sổ này không ở trang VBDLIS – mở lại trang VBDLIS, app tự chạy tiếp', '');
         else if (tt.cu) await trang.taiLai(); // bộ máy / bảng của lần trước còn trong trang → tải lại cho sạch
@@ -641,6 +644,7 @@ async function chayBang(ctx, { donVi, vaiTro = 'cv', nhuVy = false }) {
       } else cd.xet({ khoa: '' });
       // tiến độ trên bảng điều khiển
       ctx.buocLuong(tt.chay ? tt.buoc : '', so);
+      if (laLd && tt.ld && ctx.ldDem) ctx.ldDem(tt.ld.homNay); // [app] 06.12-10: số hồ sơ đã ký hôm nay – app xem Lãnh đạo còn việc không
       if (!choBan) ctx.ghiChu(tt.chay ? '' : laLd && tt.ld ? `hôm nay đã ký ${tt.ld.homNay} hồ sơ${tt.ld.loi ? ` · ${tt.ld.loi} hồ sơ lỗi` : ''}` : tt.nhac);
       if (tt.tin && tt.tin !== tinCu) ctx.log((tinCu = tt.tin).replace(/ – trạng thái vẫn ○ Chưa xong; ◐ khi chuyển lãnh đạo, ✓ Xong khi Trả hồ sơ/, ''), so); // app hiện Bước 1…5
       if (tt.chay) { ctx.tot(); daChay = true; }

@@ -1,4 +1,4 @@
 {
- "ban": "06.12-14",
- "noiDung": "Máy khác tự cập nhật qua GitHub: khoảng 10 phút một lần xem bản mới, tải tệp đã đổi, kiểm và chạy thử rồi lúc rảnh mới thay; Cài đặt có mục “Tự cập nhật qua GitHub” và nút kiểm tra ngay"
+ "ban": "06.12-16",
+ "noiDung": "Máy chưa có Node.js thì mở VBDLIS Tự Động.exe là app tự tải Node.js chính thức từ nodejs.org (có thanh tiến độ, kiểm mã) rồi chạy luôn"
 }

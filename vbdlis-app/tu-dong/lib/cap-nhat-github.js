@@ -89,7 +89,7 @@ class CapNhatGithub {
     this.hong = null; // { ban, thuLai } bản tải / chạy thử lỗi: 30 phút sau mới thử lại (bấm Kiểm tra thì thử ngay)
     this.loi = '';
     this.loiDaGhi = '';
-    if (this.bat) this._donCu();
+    this._donCu(); // cả máy nguồn: exe cũ đổi tên lúc phát hành (06.12-15) cũng được dọn
   }
 
   // tệp exe / dll cũ đã đổi tên lúc thay (đang chạy nên không xoá được): mở lại app thì xoá

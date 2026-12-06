@@ -57,12 +57,6 @@ static class KhoiDong
                 MessageBox.Show("Không thấy " + MainJs + "\n\nFile .exe phải nằm trong thư mục vbdlis-app (cạnh thư mục tu-dong).", Ten, MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return 1;
             }
-            string node = TimNode();
-            if (node == null)
-            {
-                MessageBox.Show("Máy chưa có Node.js (cần để chạy app).\n\nCài Node.js bản LTS từ https://nodejs.org rồi mở lại app.", Ten, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return 1;
-            }
             // một cửa sổ app: đã có thì đưa nó lên rồi thôi
             string duoi = MaNgan(GocDuLieu.ToLowerInvariant());
             bool moi;
@@ -73,6 +67,17 @@ static class KhoiDong
                 return 0;
             }
             HienLai = new EventWaitHandle(false, EventResetMode.AutoReset, "Local\\VBDLIS-Tu-Dong-Hien-" + duoi);
+            // [app] 06.12-16: Node.js – thư mục node cạnh exe, rồi Node đã cài; không có thì tự tải từ nodejs.org (TaiNode). --hien (app đang chạy gọi) không cần
+            string node = null;
+            if (!hien)
+            {
+                node = TimNode() ?? TaiNode();
+                if (node == null)
+                {
+                    MessageBox.Show("Máy chưa có Node.js (cần để chạy app) và app chưa tự tải được: " + NodeLoi + ".\n\nKiểm tra mạng rồi mở lại app (app tự tải lại). Hoặc giải nén lại cả gói cài (có sẵn thư mục node cạnh file .exe), hoặc cài Node.js bản LTS từ https://nodejs.org.", Ten, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return 1;
+                }
+            }
             AppDomain.CurrentDomain.AssemblyResolve += TimDll;
             string loi = File.Exists(Path.Combine(Wv, "Microsoft.Web.WebView2.Core.dll")) && File.Exists(Path.Combine(Wv, "Microsoft.Web.WebView2.WinForms.dll"))
                 ? null : "thiếu thư mục tu-dong\\webview2";
@@ -129,6 +134,7 @@ static class KhoiDong
 
     static void ChayNode(string node, bool khongMoBang)
     {
+        Ghi("Mở app bằng Node: " + node);
         var psi = new ProcessStartInfo(node, "\"" + MainJs + "\"" + (khongMoBang ? " --khong-mo-bang" : ""))
         {
             UseShellExecute = false,
@@ -219,8 +225,110 @@ static class KhoiDong
         return h.ToString("x8");
     }
 
+    // [app] 06.12-16 (bạn: “mở VBDLIS Tự Động.exe thì nó phải chạy hết kể cả máy kia chưa cài nodejs”): máy không có Node (gói thiếu thư mục node,
+    // chưa cài Node) → exe tự tải Node.js chính thức từ nodejs.org: bản cố định NODE_BAN (bản đã thử với app), đúng loại máy (x64 / ARM64), gói .zip
+    // khoảng 36 MB. Kiểm mã SHA-256 theo SHASUMS256.txt của nodejs.org, node.exe phải có chữ ký OpenJS Foundation, rồi giải nén vào thư mục node cạnh
+    // exe (không ghi được thì VBDLIS-App\node). Cửa sổ tiến độ có nút Huỷ. Lỗi (mạng, mã sai…) → báo, mở lại exe là tải lại.
+    const string NODE_BAN = "v24.19.0";
+    static string NodeLoi = "";
+
+    static string ThuMucNodeTai()
+    {
+        foreach (string d in new[] { Path.Combine(AppDir, "node"), Path.Combine(GocDuLieu, "node") })
+        {
+            try
+            {
+                Directory.CreateDirectory(d);
+                string t = Path.Combine(d, ".thu-ghi");
+                File.WriteAllText(t, "x");
+                File.Delete(t);
+                return d;
+            }
+            catch { }
+        }
+        return null;
+    }
+
+    static string TaiNode()
+    {
+        string tep = null;
+        try
+        {
+            if (!Environment.Is64BitOperatingSystem) { NodeLoi = "Windows 32-bit không chạy được Node.js " + NODE_BAN; return null; }
+            string kien = (Environment.GetEnvironmentVariable("PROCESSOR_ARCHITEW6432") ?? Environment.GetEnvironmentVariable("PROCESSOR_ARCHITECTURE") ?? "").ToUpperInvariant();
+            string loai = kien == "ARM64" ? "win-arm64" : "win-x64";
+            string ten = "node-" + NODE_BAN + "-" + loai;
+            string nguon = Environment.GetEnvironmentVariable("VBDLIS_NODE_NGUON"); // biến môi trường: chỉ dùng khi thử (máy chủ giả)
+            if (string.IsNullOrEmpty(nguon)) nguon = "https://nodejs.org/dist/" + NODE_BAN + "/";
+            if (!nguon.EndsWith("/")) nguon += "/";
+            string d = ThuMucNodeTai();
+            if (d == null) { NodeLoi = "không ghi được thư mục node"; return null; }
+            try { ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072; } catch { } // TLS 1.2
+            try { if (WebRequest.DefaultWebProxy != null) WebRequest.DefaultWebProxy.Credentials = CredentialCache.DefaultNetworkCredentials; } catch { }
+            Ghi("Máy chưa có Node.js – tải " + ten + ".zip từ " + nguon + " vào " + d);
+            string ma;
+            using (var wc = new WebClient())
+            {
+                wc.Encoding = Encoding.UTF8;
+                string sums = wc.DownloadString(nguon + "SHASUMS256.txt");
+                Match m = Regex.Match(sums, @"(?m)^([0-9a-f]{64})\s+" + Regex.Escape(ten + ".zip") + @"\s*$");
+                if (!m.Success) { NodeLoi = "nodejs.org không có mã kiểm của " + ten + ".zip"; return null; }
+                ma = m.Groups[1].Value;
+            }
+            tep = Path.Combine(d, "node-tai.zip");
+            var f = new TaiNodeForm(nguon + ten + ".zip", tep, NODE_BAN);
+            f.ShowDialog();
+            if (f.Loi != null) { NodeLoi = f.Loi; Ghi("Chưa tải được Node.js: " + f.Loi); return null; }
+            string co;
+            using (var s = File.OpenRead(tep))
+            using (var h = System.Security.Cryptography.SHA256.Create())
+                co = BitConverter.ToString(h.ComputeHash(s)).Replace("-", "").ToLowerInvariant();
+            if (co != ma) { NodeLoi = "tệp tải về sai mã kiểm SHA-256"; Ghi("Node.js tải về sai mã kiểm: " + co + " ≠ " + ma); return null; }
+            string exe = Path.Combine(d, "node.exe");
+            string tam = exe + ".tai-moi";
+            using (var z = System.IO.Compression.ZipFile.OpenRead(tep))
+            {
+                var e = z.GetEntry(ten + "/node.exe");
+                if (e == null) { NodeLoi = "gói Node.js thiếu node.exe"; return null; }
+                System.IO.Compression.ZipFileExtensions.ExtractToFile(e, tam, true);
+                var gp = z.GetEntry(ten + "/LICENSE");
+                if (gp != null) System.IO.Compression.ZipFileExtensions.ExtractToFile(gp, Path.Combine(d, "LICENSE.txt"), true);
+            }
+            string ky = "";
+            try { ky = System.Security.Cryptography.X509Certificates.X509Certificate.CreateFromSignedFile(tam).Subject; } catch { }
+            if (ky.IndexOf("OpenJS Foundation", StringComparison.OrdinalIgnoreCase) < 0)
+            {
+                try { File.Delete(tam); } catch { }
+                NodeLoi = "node.exe tải về không có chữ ký OpenJS Foundation";
+                Ghi(NodeLoi);
+                return null;
+            }
+            if (File.Exists(exe)) File.Delete(exe);
+            File.Move(tam, exe);
+            Ghi("Đã tải Node.js " + NODE_BAN + " (" + loai + ", đúng mã kiểm, chữ ký OpenJS Foundation): " + exe);
+            return exe;
+        }
+        catch (Exception e)
+        {
+            NodeLoi = e is WebException ? "không kết nối được nodejs.org – mạng / tường lửa (" + e.Message + ")" : e.Message;
+            Ghi("Chưa tải được Node.js: " + e);
+            return null;
+        }
+        finally
+        {
+            try { if (tep != null && File.Exists(tep)) File.Delete(tep); } catch { }
+        }
+    }
+
+    // [app] 06.12-15: gói cài có sẵn Node.js (thư mục node cạnh exe) → dùng nó trước, máy khỏi phải cài Node; không có mới tìm Node đã cài trên máy
     static string TimNode()
     {
+        foreach (string thu in new[] { AppDir, GocDuLieu })
+        {
+            string kem = Path.Combine(thu, "node", "node.exe");
+            if (File.Exists(kem)) return kem;
+        }
+        if (Environment.GetEnvironmentVariable("VBDLIS_THU_KHONG_NODE") == "1") return null; // biến môi trường: chỉ dùng khi thử (coi như máy chưa cài Node)
         foreach (string goc in new[] { Environment.GetEnvironmentVariable("ProgramFiles"), Environment.GetEnvironmentVariable("ProgramFiles(x86)"), Environment.GetEnvironmentVariable("LOCALAPPDATA") + @"\Programs" })
         {
             if (string.IsNullOrEmpty(goc)) continue;
@@ -502,5 +610,59 @@ class CuaSo : Form
             File.WriteAllText(TepViTri(), r.X + " " + r.Y + " " + r.Width + " " + r.Height + " " + (WindowState == FormWindowState.Maximized ? "1" : "0"));
         }
         catch { }
+    }
+}
+
+// [app] 06.12-16 cửa sổ “Đang tải Node.js” (exe tự tải Node khi máy chưa có). Huỷ / bấm X → dừng tải
+class TaiNodeForm : Form
+{
+    public string Loi = "chưa tải xong";
+    readonly WebClient wc = new WebClient();
+    readonly Label nhan = new Label();
+    readonly Label so = new Label();
+    readonly ProgressBar thanh = new ProgressBar();
+    readonly Button huy = new Button();
+    readonly string dau;
+    bool xong;
+
+    public TaiNodeForm(string url, string tep, string ban)
+    {
+        Text = KhoiDong.Ten;
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        ShowInTaskbar = true;
+        StartPosition = FormStartPosition.CenterScreen;
+        AutoScaleDimensions = new SizeF(96F, 96F);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        Font = new Font("Segoe UI", 9.5F);
+        ClientSize = new Size(480, 150);
+        try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+        dau = "Máy chưa có Node.js (cần để chạy app). App đang tự tải Node.js " + ban + " từ nodejs.org – chỉ lần đầu, khoảng 36 MB.";
+        nhan.SetBounds(16, 12, 448, 60);
+        nhan.Text = dau;
+        thanh.SetBounds(16, 76, 448, 18);
+        so.SetBounds(16, 112, 330, 22);
+        so.Text = "Đang nối nodejs.org…";
+        huy.SetBounds(364, 106, 100, 30);
+        huy.Text = "Huỷ";
+        huy.Click += (s, e) => wc.CancelAsync();
+        Controls.Add(nhan);
+        Controls.Add(thanh);
+        Controls.Add(so);
+        Controls.Add(huy);
+        wc.DownloadProgressChanged += (s, e) =>
+        {
+            thanh.Value = Math.Max(0, Math.Min(100, e.ProgressPercentage));
+            so.Text = "Đã tải " + (e.BytesReceived >> 20) + " / " + (e.TotalBytesToReceive > 0 ? (e.TotalBytesToReceive >> 20).ToString() : "?") + " MB";
+        };
+        wc.DownloadFileCompleted += (s, e) =>
+        {
+            xong = true;
+            Loi = e.Cancelled ? "bạn đã huỷ tải" : e.Error != null ? "tải bị ngắt – mạng / tường lửa (" + e.Error.Message + ")" : null;
+            Close();
+        };
+        Shown += (s, e) => wc.DownloadFileAsync(new Uri(url), tep);
+        FormClosing += (s, e) => { if (!xong) { e.Cancel = true; wc.CancelAsync(); } }; // bấm X: huỷ tải, đóng khi WebClient báo xong
     }
 }

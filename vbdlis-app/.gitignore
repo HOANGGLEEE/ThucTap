@@ -19,3 +19,7 @@ file-them/
 may-chu.json
 luu-*.json
 *.local.json
+# [app] 06.12-15: Node.js đi kèm gói cài (không đưa lên git) + tệp tạm lúc thay tệp
+node/
+*.cu-*
+*.tai-moi

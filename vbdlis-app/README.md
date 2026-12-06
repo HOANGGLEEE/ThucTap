@@ -671,6 +671,21 @@ trống thì bấm lấy lại ngay (tới 3 lần mỗi hồ sơ); bấm Chạy
   “Tự cập nhật qua GitHub” + nút “Kiểm tra bản mới trên GitHub” (lệnh `kiemGithub`). HUONG-DAN-CAI-DAT.txt: cách cài trên máy khác (Node.js
   LTS, giải nén, chạy exe). Thử: GitHub giả trên máy (45 + 15 phép thử, captcha.js giả – không chạy mã captcha của bạn) + đọc GitHub thật
   (chỉ đọc, không thay tệp).
+- 06.12-15 (bạn chọn “Gói kèm Node.js để máy họ khỏi phải cài Node”): exe tìm Node trong thư mục `node\node.exe` cạnh nó TRƯỚC, không có mới
+  tìm Node đã cài (Program Files, PATH); ghi “Mở app bằng Node: …” vào VBDLIS-App\tu-dong\cua-so-app.log. App tự khởi động lại / chạy thử bản mới
+  bằng `process.execPath` nên cứ dùng Node đi kèm. Thư mục node KHÔNG đưa lên git (.gitignore: node/, *.cu-*, *.tai-moi) – chỉ có trong gói ZIP
+  (node.exe 24.19.0 của máy này, chữ ký OpenJS Foundation, giấy phép MIT ở node\LICENSE.txt); tự cập nhật qua GitHub không đụng tới nó. Máy nguồn
+  cũng dọn tệp …cu-<giờ> / .tai-moi lúc mở (exe đang mở bị đổi tên lúc phát hành). HUONG-DAN-CAI-DAT.txt: không cần cài Node. Thử trên bản sao
+  (bỏ Node khỏi PATH): exe mở app bằng node\node.exe, bảng điều khiển hiện, lệnh thoát đóng cả hai.
+- 06.12-16 (bạn: “mở VBDLIS Tự Động.exe thì nó phải chạy hết kể cả máy kia chưa cài nodejs”): exe không thấy Node (thư mục node cạnh exe,
+  VBDLIS-App\node, Node đã cài) → tự tải Node.js chính thức từ nodejs.org: bản cố định v24.19.0 (bản đã thử với app), win-x64 hoặc win-arm64 theo
+  máy (Windows 32-bit → báo không chạy được), gói node-v24.19.0-win-<loại>.zip (~36 MB). Kiểm SHA-256 theo SHASUMS256.txt của nodejs.org, node.exe
+  phải có chữ ký OpenJS Foundation, giải nén node.exe + LICENSE vào thư mục node cạnh exe (không ghi được → VBDLIS-App\node), rồi mở app như
+  thường. Cửa sổ “Đang tải Node.js” có thanh tiến độ, số MB, nút Huỷ (bấm X cũng huỷ). Lỗi (mạng, tường lửa, mã sai, bạn huỷ) → hộp báo lý do,
+  không mở app; mở lại exe là tải lại. Proxy của Windows được dùng (kèm tài khoản Windows), TLS 1.2. Chỉ tìm Node khi exe phải mở app (không ở
+  `--hien`), sau khoá một cửa sổ (mở exe hai lần lúc đang tải không tải hai lần). tao-exe.ps1 thêm System.IO.Compression. Thử với nodejs.org giả
+  trên máy (15 phép thử: mã sai, tải đúng, mở lại không tải lại, mất mạng; huỷ giữa chừng) + nodejs.org thật chỉ đọc: SHASUMS256.txt đúng dạng,
+  tệp zip có (35,6 MB); node.exe đi kèm gói trùng mã win-x64/node.exe chính thức. Tải thật 06/12 20:16 trên bản sao (coi như chưa cài Node): 16 giây, đúng mã + chữ ký, app mở bằng Node vừa tải.
 
 **Bước 4 của Bắc Lũng file cách cũ, ngang tiện ích 1.22.25 + 1.22.27** (03.12-5; mới thử trên trang giả lập, chưa chạy thật):
 

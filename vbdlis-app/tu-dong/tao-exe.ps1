@@ -14,7 +14,7 @@ try {
   $ico = Join-Path $appDir 'icon\vbdlis.ico'
   $wv = Join-Path $PSScriptRoot 'webview2'
   foreach ($d in 'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll') { if (-not (Test-Path -LiteralPath (Join-Path $wv $d))) { throw "Thiếu tu-dong\webview2\$d." } }
-  $opt = @('/nologo', '/target:winexe', '/platform:anycpu', '/optimize+', '/codepage:65001', "/out:$out", '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll',
+  $opt = @('/nologo', '/target:winexe', '/platform:anycpu', '/optimize+', '/codepage:65001', "/out:$out", '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', '/r:System.IO.Compression.dll', '/r:System.IO.Compression.FileSystem.dll',
     ('/r:' + (Join-Path $wv 'Microsoft.Web.WebView2.Core.dll')), ('/r:' + (Join-Path $wv 'Microsoft.Web.WebView2.WinForms.dll')))
   if (Test-Path -LiteralPath $ico) { $opt += "/win32icon:$ico" }
   $ErrorActionPreference = 'Continue'

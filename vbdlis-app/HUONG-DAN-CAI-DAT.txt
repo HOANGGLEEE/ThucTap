@@ -4,7 +4,8 @@ VBDLIS TỰ ĐỘNG – CÀI TRÊN MÁY KHÁC
 Cần có (một lần)
 ----------------
 1. Windows 10 hoặc 11.
-2. Node.js bản LTS: tải ở https://nodejs.org, bấm Next đến hết. Thiếu Node.js thì app báo khi mở.
+2. Không cần cài Node.js: gói đã kèm sẵn (thư mục node cạnh file .exe). Thiếu thư mục node mà máy chưa cài Node thì lần
+   đầu mở, app tự tải Node.js chính thức từ nodejs.org (khoảng 36 MB, có thanh tiến độ, kiểm mã trước khi dùng) – máy cần có mạng.
 3. Google Chrome (không có Chrome thì app dùng Microsoft Edge sẵn trong Windows).
 
 Cài
